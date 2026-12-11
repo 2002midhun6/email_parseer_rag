@@ -1,0 +1,22 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block content %}
+<h2>Email Intelligence System</h2>
+<p class="muted">Upload an .eml file for secure parsing and attachment scanning.</p>
+
+<form id="upload-form" data-url="{% url 'core:email_upload_api' %}"
+      data-max-bytes="{{ max_bytes|default:104857600 }}">
+  {% csrf_token %}
+  <div id="dropzone" class="dropzone" tabindex="0">
+    <p>Drag &amp; drop your .eml file here</p>
+    <p class="muted">or</p>
+    <button type="button" id="browse" class="btn">Browse files</button>
+    <input type="file" id="file-input" name="eml_file" accept=".eml" hidden>
+    <p id="file-name" class="muted"></p>
+  </div>
+  <div class="progress" hidden><div id="bar"></div></div>
+  <p id="status" role="status"></p>
+  <button type="submit" id="submit" class="btn primary" disabled>Upload</button>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{% static 'core/js/upload.js' %}"></script>{% endblock %}

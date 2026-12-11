@@ -4,3 +4,8 @@ psycopg==3.3.10
 psycopg-binary==3.3.10
 python-dotenv==1.2.4
 sqlparse==0.6.1
+Django==6.1.4
+psycopg==3.3.10
+psycopg-binary==3.3.10
+psycopg2-binary==2.9.13
+python-dotenv==1.2.4

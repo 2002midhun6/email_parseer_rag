@@ -1,0 +1,20 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Email Intelligence System{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'core/css/style.css' %}">
+</head>
+<body>
+  <aside class="sidebar">
+    <h1 class="brand">Email Intelligence</h1>
+    <nav>
+      <a href="{% url 'core:email_upload' %}">Upload EML</a>
+    </nav>
+  </aside>
+  <main class="content">{% block content %}{% endblock %}</main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

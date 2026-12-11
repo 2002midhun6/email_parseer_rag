@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'core',
 ]
 
 MIDDLEWARE = [
@@ -71,7 +72,17 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
+# --- Email Intelligence: private storage & limits ---
+MAX_ATTACHMENT_COUNT = 50
+MAX_ATTACHMENT_BYTES = 75 * 1024 * 1024
+PRIVATE_STORAGE_ROOT = BASE_DIR / os.environ.get("PRIVATE_STORAGE_DIR", "private_storage")  # never under STATIC/MEDIA
+MAX_EML_UPLOAD_BYTES = int(os.environ.get("MAX_EML_UPLOAD_BYTES", 100 * 1024 * 1024 * 1024 ))
+DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_EML_UPLOAD_BYTES + 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024  # larger uploads stream to temp files
 
+LOGIN_URL = "login"
+LOGIN_REDIRECT_URL = "core:email_upload"
+LOGOUT_REDIRECT_URL = "login"
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
@@ -131,4 +142,12 @@ MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
+}
+
+# --- Milestone 3: scanning and validation ---
+CLAMSCAN_PATH = ""                 # empty = look up "clamscan" on PATH
+CLAMAV_TIMEOUT_SECONDS = 300
+ALLOWED_ATTACHMENT_EXTENSIONS = {
+    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".txt", ".csv",
+    ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt",
 }

@@ -76,7 +76,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 MAX_ATTACHMENT_COUNT = 50
 MAX_ATTACHMENT_BYTES = 75 * 1024 * 1024
 PRIVATE_STORAGE_ROOT = BASE_DIR / os.environ.get("PRIVATE_STORAGE_DIR", "private_storage")  # never under STATIC/MEDIA
-MAX_EML_UPLOAD_BYTES = int(os.environ.get("MAX_EML_UPLOAD_BYTES", 100 * 1024 * 1024 * 1024 ))
+MAX_EML_UPLOAD_BYTES = int(os.environ.get("MAX_EML_UPLOAD_BYTES", 100 * 1024 * 1024))  # 100 MB
 DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_EML_UPLOAD_BYTES + 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024  # larger uploads stream to temp files
 
@@ -150,3 +150,23 @@ ALLOWED_ATTACHMENT_EXTENSIONS = {
     ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".txt", ".csv",
     ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt",
 }
+
+# Page rendering for extraction (images are stored under PRIVATE_STORAGE_ROOT/pages/)
+PDF_RENDER_DPI = int(os.environ.get("PDF_RENDER_DPI", 200))
+
+# Extraction (default "tesseract": free, local). "auto" = Tesseract, escalating hard pages (tables, charts, low confidence) to Claude
+# vision when Anthropic credentials are available; "tesseract" or "claude" force one engine.
+EXTRACTION_ENGINE = os.environ.get("EXTRACTION_ENGINE", "tesseract")
+EXTRACTION_VISION_MODEL = os.environ.get("EXTRACTION_VISION_MODEL", "claude-opus-5-5")
+OCR_LOW_CONFIDENCE = float(os.environ.get("OCR_LOW_CONFIDENCE", 80))    # mean word confidence, 0-100
+CHUNK_TARGET_CHARS = int(os.environ.get("CHUNK_TARGET_CHARS", 1800))
+CHUNK_MAX_CHARS = int(os.environ.get("CHUNK_MAX_CHARS", 3000))
+
+# Embeddings (Google Gemini; key read from GEMINI_API_KEY in .env)
+EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "gemini-embedding-2")
+EMBEDDING_DIMS = int(os.environ.get("EMBEDDING_DIMS", 3072))     # 768, 1536 or 3072
+EMBEDDING_BATCH = int(os.environ.get("EMBEDDING_BATCH", 50))
+
+# Query phase: hybrid retrieval + Gemini answer (key: GEMINI_API_KEY)
+QUERY_LLM_MODEL = os.environ.get("QUERY_LLM_MODEL", "gemini-3.5-flash")
+QUERY_TOP_K = int(os.environ.get("QUERY_TOP_K", 12))

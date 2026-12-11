@@ -8,4 +8,6 @@ urlpatterns = [
     path("api/upload/", views.email_upload_api, name="email_upload_api"),
     path("emails/<uuid:email_id>/", views.email_details, name="email_details"),
     path("emails/<uuid:email_id>/security/", views.security_report, name="security_report"),
+    path("emails/<uuid:email_id>/ask/", views.ask_page, name="ask_page"),
+    path("api/emails/<uuid:email_id>/ask/", views.ask_api, name="ask_api"),
 ]

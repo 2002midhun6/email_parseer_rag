@@ -27,3 +27,10 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem .6
 .badge.approved,.badge.clean,.badge.completed{background:#dcf5ea;color:#0d6b4d}
 .badge.blocked,.badge.infected,.badge.failed,.badge.hash_mismatch{background:#fde4e1;color:#b42318}
 .badge.error,.badge.rejected,.badge.timeout,.badge.unavailable,.badge.processing{background:#fff1d6;color:#8a5a00}
+.question-box{width:100%;margin-top:.5rem;padding:.6rem;border:1px solid #cfd6e4;border-radius:8px;font:inherit}
+.answer{white-space:pre-wrap;font-size:1.02rem;line-height:1.5}
+.q-list{padding-left:1rem}.q-list li{margin:.35rem 0}
+.link-q{background:#eef2ff;border:1px solid #c7d2fe;color:var(--brand);border-radius:6px;padding:.1rem .5rem;cursor:pointer;font-weight:600}
+.cite{font-size:.85rem;color:var(--muted)}.evidence{margin:.4rem 0}.evidence summary{cursor:pointer;font-size:.9rem}
+.badge.answered{background:#dcf5ea;color:#0d6b4d}.badge.partially_answered{background:#fff1d6;color:#8a5a00}
+.badge.unsupported{background:#eef1f7;color:#3b4560}

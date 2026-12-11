@@ -7,13 +7,14 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from ..models import EmailAttachment, EmailRecord, SecurityScanLog
+from ..models import EmailAttachment, EmailRecord, EmailThreadMessage, SecurityScanLog
 from .antivirus_scanner import scan_file
 from .attachment_extractor import extract_attachments
 from .email_parser import EmailParseError, extract_metadata, load_message
 from .file_validator import validate_file
 from .integrity_checker import verify_file
 from .secure_storage import StorageError, approve_attachment
+from .thread_parser import split_thread
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,29 @@ def _persist_attachment(record, a):
         )
 
 
+def save_thread(record, meta):
+    """Replace the record's thread messages with a fresh split. Call inside a transaction."""
+    record.thread_messages.all().delete()
+    for m in split_thread(record.text_body, meta):
+        EmailThreadMessage.objects.create(
+            email=record,
+            body_position=m["body_position"],
+            chronological_index=m["chronological_index"],
+            is_latest=m["is_latest"],
+            source=m["source"],
+            sender=_clean(m["sender"]),
+            recipients=[_clean(r, 500) for r in m["recipients"]][:200],
+            cc_recipients=[_clean(r, 500) for r in m["cc_recipients"]][:200],
+            subject=_clean(m["subject"]),
+            sent_raw=_clean(m["sent_raw"], 200),
+            sent_at=_aware(m["sent_at"]),
+            body=_clean(m["body"]),
+            char_start=m["char_start"],
+            char_end=m["char_end"],
+            parse_notes=_clean(m["parse_notes"], 2000),
+        )
+
+
 def _fail(record, message):
     record.processing_status = EmailRecord.Status.FAILED
     record.error_message = _clean(message, 1000)
@@ -121,8 +145,11 @@ def _run_pipeline(record):
             record.processing_status = EmailRecord.Status.COMPLETED
             record.error_message = ""
             record.save()
+            save_thread(record, meta)
             for a in attachments:
                 _persist_attachment(record, a)
+            from ..extraction.pipeline import build_email_chunks
+            build_email_chunks(record)
     except EmailParseError as exc:
         _fail(record, f"Parse error: {exc}")
     except Exception:
@@ -162,6 +189,7 @@ def reprocess_email(record):
         _safe_unlink(att.quarantine_path, root)
         _safe_unlink(att.approved_path, root)
     record.attachments.all().delete()
+    record.thread_messages.all().delete()
     record.processing_status = EmailRecord.Status.PROCESSING
     record.error_message = ""
     record.save()

@@ -1,0 +1,52 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Ask · {{ email.subject|default:"email" }}{% endblock %}
+{% block content %}
+<h2>Ask about this email</h2>
+<p class="muted">
+  {{ email.subject|default:"(no subject)" }}
+  &middot; <a href="{% url 'core:email_details' email.id %}">Back to email</a>
+  &middot; {{ chunk_count }} indexed chunk{{ chunk_count|pluralize }}
+</p>
+{% if not chunk_count %}
+<p class="notice">Nothing is indexed for this email yet. Run <span class="mono">python manage.py extract --email {{ email.id }}</span>
+  and <span class="mono">python manage.py embed --email {{ email.id }}</span> first.</p>
+{% endif %}
+
+<form id="ask-form" class="card" data-url="{% url 'core:ask_api' email.id %}">
+  {% csrf_token %}
+  <label for="question"><strong>Question</strong></label>
+  <textarea id="question" rows="3" maxlength="2000" class="question-box"
+            placeholder="e.g. What is the internal review deadline, and is the review approved?"></textarea>
+  <button class="btn primary" id="ask-btn" type="submit">Ask</button>
+  <span id="ask-status" class="muted"></span>
+</form>
+
+{% if email_questions %}
+<div class="card">
+  <strong>Questions found in the latest email</strong>
+  <p class="muted">Read from the email text; click one to ask it.</p>
+  <ul class="q-list">
+    {% for label, text in email_questions %}
+    <li><button type="button" class="link-q" data-q="{{ text }}">{{ label }}</button> {{ text|truncatechars:140 }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div id="result"></div>
+
+{% if history %}
+<div class="card">
+  <strong>Earlier questions</strong>
+  <table>
+    <tr><th>When</th><th>Question</th><th>Status</th></tr>
+    {% for q in history %}
+    <tr><td class="mono">{{ q.created_at|date:"Y-m-d H:i" }}</td><td>{{ q.question|truncatechars:110 }}</td>
+        <td><span class="badge {{ q.status }}">{{ q.get_status_display }}</span></td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{% static 'core/js/ask.js' %}"></script>{% endblock %}

@@ -5,6 +5,7 @@
 <p class="muted">
   <span class="badge {{ email.processing_status }}">{{ email.get_processing_status_display }}</span>
   &middot; <a href="{% url 'core:security_report' email.id %}">Security report</a>
+  &middot; <a href="{% url 'core:ask_page' email.id %}">Ask questions</a>
   &middot; <a href="{% url 'core:email_upload' %}">Upload another</a>
 </p>
 {% if email.is_malformed %}<p class="notice">This email has a malformed MIME structure. Some fields may be incomplete.</p>{% endif %}

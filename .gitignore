@@ -1,1 +1,11 @@
+# secrets
+.env
+
+# python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# runtime data (originals, quarantine, approved files, page images)
 private_storage/

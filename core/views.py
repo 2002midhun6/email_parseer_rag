@@ -80,3 +80,36 @@ def security_report(request, email_id):
         "approved_count": sum(a.processing_status == "approved" for a in attachments),
         "not_approved_count": sum(a.processing_status != "approved" for a in attachments),
     })
+
+
+# ---------------- query phase ----------------
+
+import json  # noqa: E402
+
+from .querying.pipeline import answer_question, questions_in_email, serialize  # noqa: E402
+
+
+@require_GET
+def ask_page(request, email_id):
+    record = get_object_or_404(EmailRecord, pk=email_id)
+    return render(request, "core/ask.html", {
+        "email": record,
+        "email_questions": questions_in_email(record),
+        "chunk_count": record.chunks.count(),
+        "history": record.queries.all()[:20],
+    })
+
+
+@require_POST
+def ask_api(request, email_id):
+    record = get_object_or_404(EmailRecord, pk=email_id)
+    try:
+        question = json.loads(request.body or b"{}").get("question", "")
+    except json.JSONDecodeError:
+        return JsonResponse({"ok": False, "error": "Body must be JSON: {\"question\": \"...\"}"}, status=400)
+    question = (question or "").strip()
+    if not question or len(question) > 2000:
+        return JsonResponse({"ok": False, "error": "Question must be 1-2000 characters."}, status=400)
+    result = answer_question(record, question)
+    return JsonResponse({"ok": result.status != "failed", "result": serialize(result)},
+                        status=200 if result.status != "failed" else 502)

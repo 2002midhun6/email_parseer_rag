@@ -60,6 +60,7 @@ def extract_metadata(msg):
         "recipients": _addresses(msg, "to"),
         "cc": _addresses(msg, "cc"),
         "sent_date": sent,
+        "date_raw": _header(msg, "date"),
         "text_body": _body(msg, "plain"),
         "html_body": _body(msg, "html"),
         "is_malformed": bool(msg.defects),

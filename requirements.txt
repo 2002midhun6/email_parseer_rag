@@ -9,3 +9,4 @@ psycopg==3.3.10
 psycopg-binary==3.3.10
 psycopg2-binary==2.9.13
 python-dotenv==1.2.4
+nh3==0.3.8

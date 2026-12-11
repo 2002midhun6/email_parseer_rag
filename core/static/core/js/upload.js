@@ -40,11 +40,9 @@
     xhr.upload.onprogress = e => { if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100) + "%"; };
     xhr.onload = () => {
       let r = {}; try { r = JSON.parse(xhr.responseText); } catch (_) {}
-      if (xhr.status === 200 && r.ok) {
-        const approved = r.attachments.filter(a => a.status === "approved").length;
-        const held = r.attachment_count - approved;
-        const detail = r.attachments.map(a => `${a.original_filename}: ${a.status}${a.scan_detail ? " (" + a.scan_detail + ")" : ""}`).join(" | ");
-        say(`Subject: "${r.subject || "(none)"}". ${r.attachment_count} attachment(s): ${approved} approved, ${held} blocked or held. ${detail}`, held ? "error" : "success");
+            if (xhr.status === 200 && r.ok) {
+        say("Processing complete. Opening email details…", "success");
+        window.location.assign(r.redirect_url);
       } else {
         const m = r.errors && r.errors.eml_file ? r.errors.eml_file[0].message : "Upload failed.";
         say(m, "error"); submit.disabled = false;

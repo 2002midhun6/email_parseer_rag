@@ -1,0 +1,57 @@
+{% extends "core/base.html" %}
+{% block title %}Email details{% endblock %}
+{% block content %}
+<h2>{{ email.subject|default:"(no subject)" }}</h2>
+<p class="muted">
+  <span class="badge {{ email.processing_status }}">{{ email.get_processing_status_display }}</span>
+  &middot; <a href="{% url 'core:security_report' email.id %}">Security report</a>
+  &middot; <a href="{% url 'core:email_upload' %}">Upload another</a>
+</p>
+{% if email.is_malformed %}<p class="notice">This email has a malformed MIME structure. Some fields may be incomplete.</p>{% endif %}
+
+<div class="card">
+  <dl class="meta">
+    <dt>Sender</dt><dd>{{ email.sender|default:"-" }}</dd>
+    <dt>Recipients</dt><dd>{{ email.recipients|join:", "|default:"-" }}</dd>
+    <dt>CC</dt><dd>{{ email.cc_recipients|join:", "|default:"-" }}</dd>
+    <dt>Sent</dt><dd>{{ email.sent_date|default:"-" }}</dd>
+    <dt>Message ID</dt><dd class="mono">{{ email.message_id|default:"-" }}</dd>
+    <dt>Original file</dt><dd>{{ email.original_filename }}</dd>
+    <dt>Original SHA-256</dt><dd class="mono">{{ email.sha256 }}</dd>
+    <dt>Attachments</dt><dd>{{ attachments|length }}</dd>
+  </dl>
+</div>
+
+<h3>Plain-text body</h3>
+<div class="card"><pre class="body-text">{{ email.text_body|default:"(no plain-text body)" }}</pre></div>
+
+<h3>HTML body (sanitized, sandboxed)</h3>
+<div class="card">
+{% if html_srcdoc %}
+  <iframe class="mail-frame" sandbox="" referrerpolicy="no-referrer" srcdoc="{{ html_srcdoc }}"></iframe>
+{% elif email.html_body %}
+  <p class="muted">An HTML body exists but cannot be shown safely (sanitizer unavailable or content empty after cleaning).</p>
+{% else %}
+  <p class="muted">No HTML body.</p>
+{% endif %}
+</div>
+
+<h3>Attachments</h3>
+<div class="card scroll">
+{% if attachments %}
+<table>
+  <tr><th>#</th><th>Filename</th><th>Type (declared / detected)</th><th>Size</th><th>SHA-256</th><th>Status</th></tr>
+  {% for a in attachments %}
+  <tr>
+    <td>{{ a.position }}</td>
+    <td>{{ a.original_filename }}</td>
+    <td>{{ a.declared_mime }} / {{ a.detected_mime|default:"-" }}</td>
+    <td>{{ a.file_size|filesizeformat }}</td>
+    <td class="mono" title="{{ a.sha256 }}">{{ a.sha256|slice:":16" }}{% if a.sha256 %}...{% endif %}</td>
+    <td><span class="badge {{ a.processing_status }}">{{ a.get_processing_status_display }}</span></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">This email has no attachments.</p>{% endif %}
+</div>
+{% endblock %}

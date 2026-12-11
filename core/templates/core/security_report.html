@@ -1,0 +1,41 @@
+{% extends "core/base.html" %}
+{% block title %}Security report{% endblock %}
+{% block content %}
+<h2>Security report</h2>
+<p class="muted">{{ email.subject|default:"(no subject)" }} &middot;
+  <a href="{% url 'core:email_details' email.id %}">Email details</a> &middot;
+  <a href="{% url 'core:email_upload' %}">Upload another</a></p>
+
+<div class="card">
+  <strong>{{ approved_count }}</strong> approved for document processing &middot;
+  <strong>{{ not_approved_count }}</strong> not approved
+</div>
+
+{% for a in attachments %}
+<div class="card">
+  <h3>{{ a.original_filename }} <span class="badge {{ a.processing_status }}">{{ a.get_processing_status_display }}</span></h3>
+  <dl class="meta">
+    <dt>Declared MIME</dt><dd>{{ a.declared_mime|default:"-" }}</dd>
+    <dt>Detected type</dt><dd>{{ a.detected_mime|default:"-" }}</dd>
+    <dt>Size</dt><dd>{{ a.file_size|filesizeformat }}</dd>
+    <dt>SHA-256</dt><dd class="mono">{{ a.sha256|default:"-" }}</dd>
+    <dt>Malware scan</dt><dd><span class="badge {{ a.malware_scan_status }}">{{ a.get_malware_scan_status_display }}</span></dd>
+    <dt>Decision</dt><dd>{{ a.status_detail|default:"-" }}</dd>
+    {% if a.duplicate_of_position %}<dt>Duplicate</dt><dd>Same content as attachment #{{ a.duplicate_of_position }}</dd>{% endif %}
+  </dl>
+  {% for log in a.scan_logs.all %}
+  <dl class="meta scanlog">
+    <dt>Scanner</dt><dd>{{ log.scanner_name }} ({{ log.scanner_version }})</dd>
+    <dt>Scanned at</dt><dd>{{ log.scanned_at }}</dd>
+    <dt>Exit code</dt><dd>{{ log.exit_code|default_if_none:"-" }}</dd>
+    <dt>Scan result</dt><dd>{{ log.status }}</dd>
+    <dt>Output</dt><dd><pre class="body-text">{{ log.output|default:"(none)" }}</pre></dd>
+  </dl>
+  {% empty %}
+  <p class="muted">No scan was run for this attachment (it was blocked or rejected before scanning).</p>
+  {% endfor %}
+</div>
+{% empty %}
+<div class="card"><p class="muted">This email has no attachments.</p></div>
+{% endfor %}
+{% endblock %}

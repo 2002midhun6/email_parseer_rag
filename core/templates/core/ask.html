@@ -6,12 +6,14 @@
 <p class="muted">
   {{ email.subject|default:"(no subject)" }}
   &middot; <a href="{% url 'core:email_details' email.id %}">Back to email</a>
-  &middot; {{ chunk_count }} indexed chunk{{ chunk_count|pluralize }}
 </p>
-{% if not chunk_count %}
-<p class="notice">Nothing is indexed for this email yet. Run <span class="mono">python manage.py extract --email {{ email.id }}</span>
-  and <span class="mono">python manage.py embed --email {{ email.id }}</span> first.</p>
-{% endif %}
+
+<div id="index-status" class="index-status {{ index.state }}" data-url="{% url 'core:index_status_api' email.id %}"
+     data-state="{{ index.state }}">
+  <span class="badge {{ index.state }}" id="index-badge">{% if index.state == "indexing" %}Indexing{% elif index.state == "ready" %}Ready{% else %}Ready with gaps{% endif %}</span>
+  <span id="index-message">{{ index.message }}</span>
+  {% if index.state == "indexing" %}<div class="muted">Keep <span class="mono">python manage.py worker</span> running; this updates automatically.</div>{% endif %}
+</div>
 
 <form id="ask-form" class="card" data-url="{% url 'core:ask_api' email.id %}">
   {% csrf_token %}

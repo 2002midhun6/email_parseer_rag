@@ -511,7 +511,7 @@ class EmbeddingTests(TestCase):
         with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)):
             emb.embed_email(self.email)
         e = ChunkEmbedding.objects.first()
-        e.vector = bytes(64)
+        e.embedding = _np.zeros(16, dtype=_np.float32)        # tampered: hash and norm now wrong
         e.save()
         rec = emb.reconcile(self.email, "gemini-embedding-2", 16)
         self.assertFalse(rec["complete"])
@@ -531,6 +531,30 @@ class EmbeddingTests(TestCase):
                 results = emb.search(self.email, "anything", top_k=3)
         self.assertEqual(results[0][1].id, target.id)
         self.assertAlmostEqual(results[0][0], 1.0, places=4)
+
+    def test_pgvector_search_is_exact_knn(self):
+        """pgvector must return the same ranking as comparing the question with every vector."""
+        for i in range(3, 12):
+            Chunk.objects.create(email=self.email, chunk_index=i, kind="text",
+                                 embedding_text=f"Paragraph {i}", display_text="x", content_sha256="h")
+        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)):
+            emb.embed_email(self.email)
+        q = _np.asarray(_fake_vectors(["some question"], None, 16)[0], dtype=_np.float32)
+        brute = sorted(((float(_np.dot(_np.asarray(e.embedding), q)), e.chunk_id)
+                        for e in ChunkEmbedding.objects.all()), reverse=True)
+        with mock.patch.object(emb, "embed_query", return_value=q):
+            got = emb.search(self.email, "some question", top_k=12)
+        self.assertEqual([c.id for _, c in got], [cid for _, cid in brute])
+        for (score, _), (expected, _) in zip(got, brute):
+            self.assertAlmostEqual(score, expected, places=5)
+
+    def test_no_approximate_index_on_vectors(self):
+        from django.db import connection
+        with connection.cursor() as cur:
+            cur.execute("SELECT indexdef FROM pg_indexes WHERE tablename = 'core_chunkembedding'")
+            defs = " ".join(r[0].lower() for r in cur.fetchall())
+        self.assertNotIn("hnsw", defs)                         # ANN would lower recall below 100%
+        self.assertNotIn("ivfflat", defs)
 
     def test_document_and_query_formats(self):
         c = Chunk(embedding_text="T", section_path=["A", "B"])
@@ -582,6 +606,7 @@ class VerifierTests(SimpleTestCase):
         self.assertFalse(verifier.verify(bad, ids)["ok"])
 
 
+@override_settings(AUTO_EMBED=False)        # chunks here have no vectors; not 'indexing'
 class QueryPipelineTests(TestCase):
     def setUp(self):
         self.email = EmailRecord.objects.create(original_filename="t.eml", original_path="x", sha256="0",
@@ -653,3 +678,250 @@ class QueryPipelineTests(TestCase):
                                           content_type="application/json").status_code, 400)
         page = self.client.get(f"/emails/{self.email.id}/ask/")
         self.assertContains(page, "Q2")
+
+
+# ---------- background worker ----------
+
+from core.services import worker  # noqa: E402
+
+
+class WorkerTests(TestCase):
+    """Approved documents are extracted and chunked automatically; failures are bounded and visible."""
+
+    TEXT = b"Revenue for the year increased.\n\nThe Group managed its balance sheet carefully.\n"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        ctx = override_settings(PRIVATE_STORAGE_ROOT=Path(self.tmp), AUTO_EMBED=False)
+        ctx.enable()
+        self.addCleanup(ctx.disable)
+        self.email = EmailRecord.objects.create(original_filename="t.eml", original_path="x", sha256="0",
+                                                subject="Finance review")
+
+    def _att(self, name="notes.txt", status="approved", scan="clean"):
+        path = Path(self.tmp) / name
+        path.write_bytes(self.TEXT)
+        att = EmailAttachment.objects.create(
+            email=self.email, original_filename=name, detected_mime="text/plain", file_size=len(self.TEXT),
+            sha256=hashlib.sha256(self.TEXT).hexdigest(), approved_path=str(path),
+            malware_scan_status=scan, processing_status=status)
+        SecurityScanLog.objects.create(attachment=att, scanner_name="test", scanned_at=dj_tz.now(), status=scan)
+        return att
+
+    def _failed_run(self, att, rev, msg="boom"):
+        return ExtractionRun.objects.create(attachment=att, revision=rev, engine="tesseract",
+                                            status=ExtractionRun.Status.FAILED, error_message=msg)
+
+    def test_only_approved_clean_documents_are_pending(self):
+        good = self._att("good.txt")
+        self._att("bad.txt", status="blocked", scan="infected")
+        self.assertEqual(list(worker.pending_attachments()), [good])
+
+    def test_worker_extracts_and_chunks_then_stops_finding_work(self):
+        att = self._att()
+        self.assertEqual(worker.run_worker(once=True, log=lambda m: None), 1)
+        run = att.extraction_runs.get()
+        self.assertEqual(run.status, ExtractionRun.Status.COMPLETE, run.error_message)
+        self.assertIn("balance sheet", " ".join(run.chunks.values_list("embedding_text", flat=True)))
+        self.assertFalse(worker.pending_attachments().exists())
+        self.assertEqual(worker.run_worker(once=True, log=lambda m: None), 0)     # nothing done twice
+
+    def test_interrupted_run_is_recovered_and_retried(self):
+        att = self._att()
+        ExtractionRun.objects.create(attachment=att, revision=1, engine="tesseract",
+                                     status=ExtractionRun.Status.RUNNING)
+        self.assertFalse(worker.pending_attachments().exists())                  # "running" blocks it
+        worker.run_worker(once=True, log=lambda m: None)                         # restart = recovery
+        runs = list(att.extraction_runs.order_by("revision"))
+        self.assertEqual(runs[0].status, ExtractionRun.Status.FAILED)
+        self.assertEqual(runs[0].error_message, worker.INTERRUPTED)
+        self.assertEqual(runs[1].status, ExtractionRun.Status.COMPLETE)
+
+    @override_settings(EXTRACTION_MAX_ATTEMPTS=3)
+    def test_failures_are_retried_a_limited_number_of_times(self):
+        att = self._att()
+        self._failed_run(att, 1)
+        self._failed_run(att, 2)
+        self.assertTrue(worker.pending_attachments().exists())                   # 2 < 3: retry
+        self._failed_run(att, 3)
+        self.assertFalse(worker.pending_attachments().exists())                  # gave up, stays visible
+
+    def test_crash_inside_extraction_is_recorded_not_fatal(self):
+        att = self._att()
+        def explode(a, **kw):
+            pipeline._new_run(a, "tesseract")
+            raise RuntimeError("disk on fire")
+        with override_settings(EXTRACTION_MAX_ATTEMPTS=3), \
+                mock.patch("core.extraction.pipeline.run_extraction", side_effect=explode):
+            worker.run_worker(once=True, log=lambda m: None)                     # returns: no endless loop
+        runs = list(att.extraction_runs.all())
+        self.assertEqual(len(runs), 3)                                           # tried 3 times, then gave up
+        for run in runs:
+            self.assertEqual(run.status, ExtractionRun.Status.FAILED)
+            self.assertIn("disk on fire", run.error_message)
+        self.assertFalse(worker.pending_attachments().exists())
+
+    def test_embedding_off_means_no_gemini_calls(self):
+        self._att()
+        with mock.patch("core.services.embeddings.embed_email") as embed:
+            worker.run_worker(once=True, log=lambda m: None)
+            embed.assert_not_called()
+
+    @override_settings(AUTO_EMBED=True, EMBEDDING_DIMS=8)
+    def test_extract_then_embed_automatically(self):
+        att = self._att()
+        fake = lambda client, texts, model, dims, attempts=6: [[1.0] + [0.0] * (dims - 1) for _ in texts]
+        with mock.patch("core.services.embeddings._call", side_effect=fake) as call, \
+                mock.patch("core.services.embeddings._client", return_value=object()):
+            worker.run_worker(once=True, log=lambda m: None)
+            self.assertEqual(call.call_count, 1)
+            run = att.extraction_runs.get()
+            self.assertEqual(run.status, ExtractionRun.Status.COMPLETE)
+            n = run.chunks.count()
+            self.assertEqual(ChunkEmbedding.objects.filter(chunk__run=run).count(), n)
+            self.assertFalse(list(worker.emails_needing_embedding()))
+            worker.run_worker(once=True, log=lambda m: None)                     # nothing re-sent
+            self.assertEqual(call.call_count, 1)
+
+    @override_settings(AUTO_EMBED=True)
+    def test_email_waits_for_its_documents_before_embedding(self):
+        Chunk.objects.create(email=self.email, chunk_index=0, kind="email_message",
+                             embedding_text="Hi team", display_text="Hi team", content_sha256="x")
+        self.assertEqual(list(worker.emails_needing_embedding()), [self.email])  # no documents: ready
+        self._att()
+        self.assertEqual(list(worker.emails_needing_embedding()), [])           # document still pending
+
+    @override_settings(AUTO_EMBED=True)
+    def test_embedding_failure_is_not_retried_in_a_tight_loop(self):
+        Chunk.objects.create(email=self.email, chunk_index=0, kind="email_message",
+                             embedding_text="Hi team", display_text="Hi team", content_sha256="x")
+        with mock.patch("core.services.embeddings.embed_email", side_effect=RuntimeError("429")) as embed:
+            worker.run_worker(once=True, log=lambda m: None)                     # returns, does not spin
+            self.assertEqual(embed.call_count, 1)
+        self.assertEqual(ChunkEmbedding.objects.count(), 0)
+
+    def test_second_worker_is_refused(self):
+        self.assertTrue(worker._try_lock())
+        try:
+            with mock.patch.object(worker, "_try_lock", return_value=False):
+                with self.assertRaises(worker.WorkerBusy):
+                    worker.run_worker(once=True, log=lambda m: None)
+        finally:
+            worker._unlock()
+
+    def test_details_page_shows_extraction_status(self):
+        att = self._att()
+        page = self.client.get(f"/emails/{self.email.id}/")
+        self.assertContains(page, "Waiting for the worker")
+        worker.run_worker(once=True, log=lambda m: None)
+        page = self.client.get(f"/emails/{self.email.id}/")
+        self.assertContains(page, "Complete")
+        self.assertContains(page, f"{att.extraction_runs.get().chunks.count()} chunks")
+
+
+class EmbeddingPacingTests(SimpleTestCase):
+    def test_pacer_waits_when_budget_is_used_up(self):
+        clock = [1000.0]
+        sleeps = []
+        def sleep(s):
+            sleeps.append(s)
+            clock[0] += s
+        with mock.patch("core.services.embeddings.time.monotonic", side_effect=lambda: clock[0]), \
+                mock.patch("core.services.embeddings.time.sleep", side_effect=sleep):
+            p = emb._Pacer(10_000)
+            p.wait(6_000)                      # fits
+            p.wait(3_000)                      # still fits (9k)
+            self.assertEqual(sleeps, [])
+            p.wait(6_000)                      # 15k > 10k: must wait for the first to age out
+            self.assertEqual(len(sleeps), 1)
+            self.assertAlmostEqual(sleeps[0], 60.0)
+
+    def test_retry_delay_is_read_from_the_429_response(self):
+        exc = mock.Mock(details={"error": {"details": [
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s"}]}})
+        self.assertEqual(emb._suggested_delay(exc), 37.0)
+        self.assertIsNone(emb._suggested_delay(mock.Mock(details={})))
+
+
+# ---------- index status: answers are not presented as final while indexing ----------
+
+from core.services.index_status import index_status  # noqa: E402
+
+
+@override_settings(AUTO_EMBED=True, EMBEDDING_DIMS=4)
+class IndexStatusTests(TestCase):
+    FAKE = {"status": "answered", "answer": "Scope is Group [E1].",
+            "claims": [{"text": "Group", "kind": "email_instruction", "evidence_ids": ["E1"],
+                        "quoted_values": []}], "calculations": [], "missing_information": []}
+
+    def setUp(self):
+        self.email = EmailRecord.objects.create(original_filename="t.eml", original_path="x", sha256="0",
+                                                subject="S")
+        m = EmailThreadMessage.objects.create(email=self.email, body_position=0, chronological_index=0,
+                                              is_latest=True, source="top", body="Use the Group figures.",
+                                              char_start=0, char_end=1)
+        self.chunk = Chunk.objects.create(email=self.email, thread_message=m, chunk_index=0, kind="email_message",
+                                          embedding_text="Use the Group figures.", display_text="x",
+                                          content_sha256="h")
+        patcher = mock.patch.object(emb, "search", return_value=[])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _vector(self, chunk):
+        v = _np.asarray([1, 0, 0, 0], dtype=_np.float32)
+        ChunkEmbedding.objects.create(chunk=chunk, model="gemini-embedding-2", dims=4, input_format="x",
+                                      input_sha256="x", embedding=v, vector_sha256=emb.vector_hash(v))
+
+    def _post(self, **body):
+        return self.client.post(f"/api/emails/{self.email.id}/ask/", data=json.dumps({"question": "Scope?", **body}),
+                                content_type="application/json")
+
+    def test_missing_vectors_means_indexing_and_question_is_held(self):
+        s = index_status(self.email)
+        self.assertEqual(s["state"], "indexing")
+        self.assertEqual((s["chunks"], s["chunks_with_vectors"]), (1, 0))
+        with mock.patch.object(answerer, "ask") as ask:
+            resp = self._post()
+        self.assertEqual(resp.status_code, 409)
+        self.assertTrue(resp.json()["can_ask_anyway"])
+        ask.assert_not_called()                                  # no LLM call, no partial answer shown
+
+    def test_ask_anyway_is_labelled_incomplete(self):
+        with mock.patch.object(answerer, "ask", return_value=(dict(self.FAKE), {"model": "m"})):
+            resp = self._post(allow_incomplete=True)
+        r = resp.json()["result"]
+        self.assertEqual(r["status"], "partially_answered")      # never "answered" from a partial index
+        self.assertIn("indexing was incomplete", " ".join(r["missing_information"]))
+        self.assertEqual(r["usage"]["index"]["state"], "indexing")
+
+    def test_pending_document_means_indexing(self):
+        self._vector(self.chunk)
+        att = EmailAttachment.objects.create(email=self.email, original_filename="a.pdf", approved_path="/x",
+                                             malware_scan_status="clean", processing_status="approved")
+        s = index_status(self.email)
+        self.assertEqual(s["state"], "indexing")
+        self.assertEqual(s["documents"][0]["state"], "waiting")
+        ExtractionRun.objects.create(attachment=att, revision=1, engine="t", status="running")
+        self.assertEqual(index_status(self.email)["documents"][0]["state"], "extracting")
+
+    def test_fully_indexed_is_ready_and_answers_normally(self):
+        self._vector(self.chunk)
+        self.assertEqual(index_status(self.email)["state"], "ready")
+        with mock.patch.object(answerer, "ask", return_value=(dict(self.FAKE), {"model": "m"})):
+            resp = self._post()
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["result"]["status"], "answered")
+
+    def test_blocked_document_is_reported_as_a_gap(self):
+        self._vector(self.chunk)
+        EmailAttachment.objects.create(email=self.email, original_filename="evil.pdf", processing_status="blocked",
+                                       malware_scan_status="infected", status_detail="Scan infected: EICAR")
+        s = index_status(self.email)
+        self.assertEqual(s["state"], "ready_with_gaps")
+        self.assertIn("evil.pdf", s["message"])
+
+    def test_status_endpoint_and_page_banner(self):
+        data = self.client.get(f"/api/emails/{self.email.id}/index-status/").json()
+        self.assertEqual(data["state"], "indexing")
+        self.assertContains(self.client.get(f"/emails/{self.email.id}/ask/"), "Indexing in progress")

@@ -63,9 +63,13 @@ def email_upload_api(request):
 @require_GET
 def email_details(request, email_id):
     record = get_object_or_404(EmailRecord, pk=email_id)
+    attachments = list(record.attachments.all())
+    for a in attachments:                       # latest extraction run, shown as "Content" status
+        a.latest_run = a.extraction_runs.order_by("-revision").first()
+        a.chunk_count = a.latest_run.chunks.count() if a.latest_run else 0
     return render(request, "core/email_details.html", {
         "email": record,
-        "attachments": record.attachments.all(),
+        "attachments": attachments,
         "html_srcdoc": build_srcdoc(record.html_body),
     })
 
@@ -87,6 +91,7 @@ def security_report(request, email_id):
 import json  # noqa: E402
 
 from .querying.pipeline import answer_question, questions_in_email, serialize  # noqa: E402
+from .services.index_status import index_status  # noqa: E402
 
 
 @require_GET
@@ -95,21 +100,32 @@ def ask_page(request, email_id):
     return render(request, "core/ask.html", {
         "email": record,
         "email_questions": questions_in_email(record),
-        "chunk_count": record.chunks.count(),
+        "index": index_status(record),
         "history": record.queries.all()[:20],
     })
+
+
+@require_GET
+def index_status_api(request, email_id):
+    record = get_object_or_404(EmailRecord, pk=email_id)
+    return JsonResponse(index_status(record))
 
 
 @require_POST
 def ask_api(request, email_id):
     record = get_object_or_404(EmailRecord, pk=email_id)
     try:
-        question = json.loads(request.body or b"{}").get("question", "")
+        body = json.loads(request.body or b"{}")
     except json.JSONDecodeError:
         return JsonResponse({"ok": False, "error": "Body must be JSON: {\"question\": \"...\"}"}, status=400)
-    question = (question or "").strip()
+    question = (body.get("question") or "").strip()
     if not question or len(question) > 2000:
         return JsonResponse({"ok": False, "error": "Question must be 1-2000 characters."}, status=400)
-    result = answer_question(record, question)
+    index = index_status(record)
+    if index["state"] == "indexing" and not body.get("allow_incomplete"):
+        # Retrieval would only see part of the email's content: say so instead of answering.
+        return JsonResponse({"ok": False, "error": index["message"], "index": index,
+                             "can_ask_anyway": True}, status=409)
+    result = answer_question(record, question, index=index)
     return JsonResponse({"ok": result.status != "failed", "result": serialize(result)},
                         status=200 if result.status != "failed" else 502)

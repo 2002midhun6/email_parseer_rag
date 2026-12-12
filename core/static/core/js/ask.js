@@ -40,6 +40,10 @@
       el("p", { cls: "muted", text: `Q: ${r.question}` }),
       el("p", { cls: "answer", text: r.answer || r.error || "(no answer)" }));
     if (r.error) head.appendChild(el("p", { cls: "error", text: r.error }));
+    const idx = (r.usage || {}).index;
+    if (idx && idx.state !== "ready") {
+      head.appendChild(el("p", { cls: "notice", text: `Index state when asked: ${idx.message}` }));
+    }
     if (v.issues && v.issues.length) {
       head.appendChild(el("div", { cls: "notice" }, el("strong", { text: "Verification issues" }),
         el("ul", {}, v.issues.map(i => el("li", { text: i })))));
@@ -90,7 +94,27 @@
     }
   }
 
-  async function ask(q) {
+  // ---- live index status: poll while the worker is still indexing ----
+  const idxBox = document.getElementById("index-status");
+  function showIndex(s) {
+    idxBox.className = `index-status ${s.state}`;
+    idxBox.dataset.state = s.state;
+    const badge = document.getElementById("index-badge");
+    badge.className = `badge ${s.state}`;
+    badge.textContent = { indexing: "Indexing", ready: "Ready", ready_with_gaps: "Ready with gaps" }[s.state] || s.state;
+    document.getElementById("index-message").textContent = s.message;
+  }
+  async function poll() {
+    if (idxBox.dataset.state !== "indexing") return;
+    try {
+      const resp = await fetch(idxBox.dataset.url);
+      if (resp.ok) showIndex(await resp.json());
+    } catch (e) { /* try again next tick */ }
+    if (idxBox.dataset.state === "indexing") setTimeout(poll, 5000);
+  }
+  setTimeout(poll, 5000);
+
+  async function ask(q, allowIncomplete = false) {
     btn.disabled = true;
     statusEl.textContent = "Searching and answering… this can take 10–30 s.";
     try {
@@ -98,10 +122,18 @@
         method: "POST",
         headers: { "Content-Type": "application/json",
                    "X-CSRFToken": form.querySelector("[name=csrfmiddlewaretoken]").value },
-        body: JSON.stringify({ question: q }),
+        body: JSON.stringify({ question: q, allow_incomplete: allowIncomplete }),
       });
       const data = await resp.json();
+      if (data.index) showIndex(data.index);
       if (data.result) render(data.result);
+      else if (data.can_ask_anyway) {
+        const anyway = el("button", { cls: "btn", text: "Ask anyway (answer may be incomplete)" });
+        anyway.type = "button";
+        anyway.addEventListener("click", () => ask(q, true));
+        out.replaceChildren(el("div", { cls: "notice" },
+          el("p", { text: `Not answered yet. ${data.error}` }), anyway));
+      }
       else out.replaceChildren(el("p", { cls: "error", text: data.error || "Request failed." }));
       statusEl.textContent = "";
     } catch (e) {

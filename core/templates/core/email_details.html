@@ -41,7 +41,7 @@
 <div class="card scroll">
 {% if attachments %}
 <table>
-  <tr><th>#</th><th>Filename</th><th>Type (declared / detected)</th><th>Size</th><th>SHA-256</th><th>Status</th></tr>
+  <tr><th>#</th><th>Filename</th><th>Type (declared / detected)</th><th>Size</th><th>SHA-256</th><th>Status</th><th>Content extraction</th></tr>
   {% for a in attachments %}
   <tr>
     <td>{{ a.position }}</td>
@@ -50,6 +50,17 @@
     <td>{{ a.file_size|filesizeformat }}</td>
     <td class="mono" title="{{ a.sha256 }}">{{ a.sha256|slice:":16" }}{% if a.sha256 %}...{% endif %}</td>
     <td><span class="badge {{ a.processing_status }}">{{ a.get_processing_status_display }}</span></td>
+    <td>
+      {% if a.latest_run %}
+        <span class="badge {{ a.latest_run.status }}">{{ a.latest_run.get_status_display }}</span>
+        {% if a.chunk_count %}<span class="muted">{{ a.chunk_count }} chunks</span>{% endif %}
+        {% if a.latest_run.error_message %}<div class="muted">{{ a.latest_run.error_message|truncatechars:160 }}</div>{% endif %}
+      {% elif a.processing_status == "approved" %}
+        <span class="muted">Waiting for the worker (python manage.py worker)</span>
+      {% else %}
+        <span class="muted">Not extracted (not approved)</span>
+      {% endif %}
+    </td>
   </tr>
   {% endfor %}
 </table>

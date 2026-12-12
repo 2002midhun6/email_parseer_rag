@@ -24,9 +24,9 @@ h3{margin:1.5rem 0 .5rem}
 .notice{background:#fff7e6;border:1px solid #f5d28a;border-radius:8px;padding:.6rem .9rem}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #e8ecf4;font-size:.92rem}
 .badge{display:inline-block;padding:.1rem .55rem;border-radius:999px;font-size:.78rem;font-weight:600;background:#eef1f7;color:#3b4560}
-.badge.approved,.badge.clean,.badge.completed{background:#dcf5ea;color:#0d6b4d}
+.badge.approved,.badge.clean,.badge.completed,.badge.complete{background:#dcf5ea;color:#0d6b4d}
 .badge.blocked,.badge.infected,.badge.failed,.badge.hash_mismatch{background:#fde4e1;color:#b42318}
-.badge.error,.badge.rejected,.badge.timeout,.badge.unavailable,.badge.processing{background:#fff1d6;color:#8a5a00}
+.badge.error,.badge.rejected,.badge.timeout,.badge.unavailable,.badge.processing,.badge.running,.badge.partial{background:#fff1d6;color:#8a5a00}
 .question-box{width:100%;margin-top:.5rem;padding:.6rem;border:1px solid #cfd6e4;border-radius:8px;font:inherit}
 .answer{white-space:pre-wrap;font-size:1.02rem;line-height:1.5}
 .q-list{padding-left:1rem}.q-list li{margin:.35rem 0}
@@ -34,3 +34,8 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem .6
 .cite{font-size:.85rem;color:var(--muted)}.evidence{margin:.4rem 0}.evidence summary{cursor:pointer;font-size:.9rem}
 .badge.answered{background:#dcf5ea;color:#0d6b4d}.badge.partially_answered{background:#fff1d6;color:#8a5a00}
 .badge.unsupported{background:#eef1f7;color:#3b4560}
+
+.index-status{border-radius:8px;padding:.6rem .9rem;margin:.6rem 0;border:1px solid #d7dce6;background:#f6f8fb}
+.index-status.indexing{background:#fff7e6;border-color:#f5d28a}.index-status.ready{background:#eefaf4;border-color:#a9e2c6}
+.index-status.ready_with_gaps{background:#fdf0ee;border-color:#f3b8ae}
+.badge.indexing{background:#fff1d6;color:#8a5a00}.badge.ready{background:#dcf5ea;color:#0d6b4d}.badge.ready_with_gaps{background:#fde4e1;color:#b42318}

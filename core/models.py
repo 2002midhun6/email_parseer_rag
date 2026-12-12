@@ -1,5 +1,6 @@
 import uuid
 from django.db import models
+from pgvector.django import VectorField
 
 
 class EmailRecord(models.Model):
@@ -297,8 +298,11 @@ class Chunk(models.Model):
 class ChunkEmbedding(models.Model):
     """One vector for one chunk under one embedding model + dimensionality.
 
-    Stored as float32 bytes in Postgres (durable, exact). Re-embedding the same chunk text
-    with the same model is skipped, so retries never create duplicate logical records."""
+    Stored in a pgvector `vector` column (float32, exact). Search is exact kNN: there is
+    deliberately no ANN index (HNSW/IVFFlat), so every vector is compared and recall is 100%.
+    vector_sha256 is the SHA-256 of the float32 bytes, re-checked on read-back.
+    Re-embedding the same chunk text with the same model is skipped, so retries never create
+    duplicate logical records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     chunk = models.ForeignKey(Chunk, on_delete=models.CASCADE, related_name="embeddings")
@@ -306,7 +310,7 @@ class ChunkEmbedding(models.Model):
     dims = models.PositiveIntegerField()
     input_format = models.CharField(max_length=50, help_text="How the text was wrapped before embedding")
     input_sha256 = models.CharField(max_length=64, help_text="SHA-256 of the exact text sent")
-    vector = models.BinaryField()
+    embedding = VectorField(help_text="pgvector column; length = dims (model setting)")
     vector_sha256 = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -8,6 +8,7 @@ from django.conf import settings
 
 from ..models import QueryRecord
 from ..services.embeddings import EmbeddingError
+from ..services.index_status import index_status
 from . import answerer, retriever, verifier
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,9 @@ def _evidence_payload(id_map):
     return out
 
 
-def answer_question(email, question):
+def answer_question(email, question, index=None):
+    """index: the email's index_status() at question time. Recorded with the answer; when the
+    index was incomplete the answer can never be reported as fully answered."""
     question = (question or "").strip()
     if not question:
         raise ValueError("question is empty")
@@ -42,7 +45,7 @@ def answer_question(email, question):
         evidence, diagnostics = retriever.retrieve(email, question)
         _, id_map = answerer.format_evidence(evidence)
         record.evidence = _evidence_payload(id_map)
-        record.usage = {"retrieval": diagnostics}
+        record.usage = {"retrieval": diagnostics, "index": index or index_status(email)}
 
         if not evidence:
             record.status = QueryRecord.Status.UNSUPPORTED
@@ -58,6 +61,10 @@ def answer_question(email, question):
             status = data.get("status")
             if status == "answered" and not check["ok"]:
                 status = "partially_answered"           # never present a failed check as verified
+            if status == "answered" and record.usage["index"]["state"] == "indexing":
+                status = "partially_answered"           # document content may not be searchable yet
+                data.setdefault("missing_information", []).append(
+                    "Asked while indexing was incomplete: " + record.usage["index"]["message"])
             record.status = status if status in QueryRecord.Status.values else QueryRecord.Status.FAILED
     except (answerer.AnswerError, EmbeddingError) as exc:
         record.status = QueryRecord.Status.FAILED

@@ -1,7 +1,9 @@
 import logging
 
 from django.conf import settings
-from django.http import JsonResponse
+from functools import wraps
+
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
@@ -13,6 +15,16 @@ from .services.html_sanitizer import build_srcdoc
 from .services.secure_storage import StorageError, save_original_eml
 
 logger = logging.getLogger(__name__)
+
+
+def extra_page(view):
+    """Pages other than Upload and Ask are hidden (404) unless EXTRA_PAGES is enabled."""
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if not settings.EXTRA_PAGES_ENABLED:
+            raise Http404("Page not available")
+        return view(request, *args, **kwargs)
+    return wrapper
 
 
 @require_GET
@@ -55,12 +67,13 @@ def email_upload_api(request):
             "original_filename": a.original_filename, "status": a.processing_status,
             "scan_status": a.malware_scan_status, "scan_detail": a.status_detail,
         } for a in attachments],
-        "redirect_url": reverse("core:email_details", args=[record.id]),
+        "redirect_url": reverse("core:ask_page", args=[record.id]),
         "status": record.processing_status,
     })
 
 
 @require_GET
+@extra_page
 def email_details(request, email_id):
     record = get_object_or_404(EmailRecord, pk=email_id)
     attachments = list(record.attachments.all())
@@ -75,6 +88,7 @@ def email_details(request, email_id):
 
 
 @require_GET
+@extra_page
 def security_report(request, email_id):
     record = get_object_or_404(EmailRecord, pk=email_id)
     attachments = list(record.attachments.prefetch_related("scan_logs"))

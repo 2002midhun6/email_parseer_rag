@@ -2,53 +2,75 @@
 {% load static %}
 {% block title %}Ask · {{ email.subject|default:"email" }}{% endblock %}
 {% block content %}
-<h2>Ask about this email</h2>
-<p class="muted">
-  {{ email.subject|default:"(no subject)" }}
-  &middot; <a href="{% url 'core:email_details' email.id %}">Back to email</a>
-</p>
+<link rel="stylesheet" href="{% static 'core/css/ask.css' %}">
+<div class="ask-page">
 
-<div id="index-status" class="index-status {{ index.state }}" data-url="{% url 'core:index_status_api' email.id %}"
-     data-state="{{ index.state }}">
-  <span class="badge {{ index.state }}" id="index-badge">{% if index.state == "indexing" %}Indexing{% elif index.state == "ready" %}Ready{% else %}Ready with gaps{% endif %}</span>
-  <span id="index-message">{{ index.message }}</span>
-  {% if index.state == "indexing" %}<div class="muted">Keep <span class="mono">python manage.py worker</span> running; this updates automatically.</div>{% endif %}
+  <header class="ask-header">
+    <h2>Ask about this email</h2>
+    <p class="ask-subject">{{ email.subject|default:"(no subject)" }}</p>
+    <a class="ask-back" href="{% url 'core:email_upload' %}">&larr; Upload another email</a>
+  </header>
+
+  <div id="index-status" class="index-status {{ index.state }}" data-url="{% url 'core:index_status_api' email.id %}"
+       data-state="{{ index.state }}" role="status" aria-live="polite">
+    <span class="badge {{ index.state }}" id="index-badge">{% if index.state == "indexing" %}Indexing{% elif index.state == "ready" %}Ready{% else %}Ready with gaps{% endif %}</span>
+    <span id="index-message">{{ index.message }}</span>
+    {% if index.state == "indexing" %}<div class="muted index-hint">Keep <span class="mono">python manage.py worker</span> running; this updates automatically.</div>{% endif %}
+  </div>
+
+  <form id="ask-form" class="card ask-form" data-url="{% url 'core:ask_api' email.id %}">
+    {% csrf_token %}
+    <label for="question" class="ask-label">Your question</label>
+    <textarea id="question" rows="3" maxlength="2000" class="question-box"
+              placeholder="e.g. What is the internal review deadline, and is the review approved?"></textarea>
+    <div class="ask-actions">
+      <button class="btn primary" id="ask-btn" type="submit">Ask</button>
+      <span id="ask-status" class="muted" aria-live="polite"></span>
+      <span id="char-count" class="muted char-count">0 / 2000</span>
+    </div>
+  </form>
+
+  {% if email_questions %}
+  <section class="card suggestions">
+    <div class="section-head">
+      <h3>Questions found in the latest email</h3>
+      <span class="muted">{{ email_questions|length }} found &middot; click one to ask it</span>
+    </div>
+    <ul class="suggestion-list">
+      {% for label, text in email_questions %}
+      <li>
+        <button type="button" class="link-q suggestion" data-q="{{ text }}" title="Ask {{ label }}">
+          <span class="q-label">{{ label }}</span>
+          <span class="q-text">{{ text }}</span>
+        </button>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <div id="result" class="ask-result"></div>
+
+  {% if history %}
+  <section class="card history">
+    <div class="section-head">
+      <h3>Earlier questions</h3>
+      <span class="muted">most recent first</span>
+    </div>
+    <ul class="history-list">
+      {% for q in history %}
+      <li class="history-item">
+        <div class="history-meta">
+          <span class="badge {{ q.status }}">{{ q.get_status_display }}</span>
+          <span class="mono muted">{{ q.created_at|date:"Y-m-d H:i" }}</span>
+        </div>
+        <p class="history-question">{{ q.question }}</p>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
 </div>
-
-<form id="ask-form" class="card" data-url="{% url 'core:ask_api' email.id %}">
-  {% csrf_token %}
-  <label for="question"><strong>Question</strong></label>
-  <textarea id="question" rows="3" maxlength="2000" class="question-box"
-            placeholder="e.g. What is the internal review deadline, and is the review approved?"></textarea>
-  <button class="btn primary" id="ask-btn" type="submit">Ask</button>
-  <span id="ask-status" class="muted"></span>
-</form>
-
-{% if email_questions %}
-<div class="card">
-  <strong>Questions found in the latest email</strong>
-  <p class="muted">Read from the email text; click one to ask it.</p>
-  <ul class="q-list">
-    {% for label, text in email_questions %}
-    <li><button type="button" class="link-q" data-q="{{ text }}">{{ label }}</button> {{ text|truncatechars:140 }}</li>
-    {% endfor %}
-  </ul>
-</div>
-{% endif %}
-
-<div id="result"></div>
-
-{% if history %}
-<div class="card">
-  <strong>Earlier questions</strong>
-  <table>
-    <tr><th>When</th><th>Question</th><th>Status</th></tr>
-    {% for q in history %}
-    <tr><td class="mono">{{ q.created_at|date:"Y-m-d H:i" }}</td><td>{{ q.question|truncatechars:110 }}</td>
-        <td><span class="badge {{ q.status }}">{{ q.get_status_display }}</span></td></tr>
-    {% endfor %}
-  </table>
-</div>
-{% endif %}
 {% endblock %}
 {% block scripts %}<script src="{% static 'core/js/ask.js' %}"></script>{% endblock %}

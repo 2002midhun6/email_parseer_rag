@@ -161,13 +161,17 @@ OCR_LOW_CONFIDENCE = float(os.environ.get("OCR_LOW_CONFIDENCE", 80))    # mean w
 CHUNK_TARGET_CHARS = int(os.environ.get("CHUNK_TARGET_CHARS", 1800))
 CHUNK_MAX_CHARS = int(os.environ.get("CHUNK_MAX_CHARS", 3000))
 
+# Public pages: only Upload and Ask are served. Set EXTRA_PAGES=true in .env to bring back the
+# email details page, the security report and the Django admin (for development/inspection).
+EXTRA_PAGES_ENABLED = os.environ.get("EXTRA_PAGES", "false").lower() in ("1", "true", "yes")
+
 # Background worker (python manage.py worker): extraction runs automatically after approval.
 EXTRACTION_MAX_ATTEMPTS = int(os.environ.get("EXTRACTION_MAX_ATTEMPTS", "3"))   # failed tries before giving up
 AUTO_EMBED = os.environ.get("AUTO_EMBED", "true").lower() in ("1", "true", "yes")   # Gemini (set false to stop)
 EMBED_RETRY_SECONDS = int(os.environ.get("EMBED_RETRY_SECONDS", "300"))   # wait after a failed embed
 
 # Embeddings (Google Gemini; key read from GEMINI_API_KEY in .env)
-EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "gemini-embedding-2")
+EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "gemini-embedding-001")   # or gemini-embedding-2
 EMBEDDING_DIMS = int(os.environ.get("EMBEDDING_DIMS", 3072))     # 768, 1536 or 3072
 EMBEDDING_BATCH = int(os.environ.get("EMBEDDING_BATCH", "20"))
 # Pace requests under the Gemini rate limit (tokens per minute). Raise on a paid tier; 0 = no pacing.

@@ -47,7 +47,15 @@ value is from an uncertain reading.
 Never claim something is approved, complete or final unless the evidence says so.
 9. Be concise and specific. Answer the question asked; no general summary.
 10. The "answer" field is plain prose that starts directly with the answer: no headings, labels, \
-prefixes or notes before it."""
+prefixes or notes before it.
+11. Sources: blocks whose Source is the attachment (e.g. "Financial.pdf ... | Page 12") are the \
+document; blocks whose Source is the email thread are the email. Facts about the document's content \
+(reporting period, figures, comparatives, restatements, scope definitions, audit opinion) must cite \
+the document block(s) that show them, so the page is known; cite the email as well if it also states \
+them. Use kind "reported" only for facts shown in a document block. Instructions, requests, \
+deadlines and approvals come from the email: kind "email_instruction". If a fact appears only in the \
+email and no document block confirms it, say "stated in the email; not confirmed in the document \
+evidence" and add it to missing_information."""
 
 SCHEMA = {
     "type": "object",

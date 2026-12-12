@@ -33,9 +33,30 @@ from ..models import Chunk, ChunkEmbedding, EmailAttachment, ExtractionRun
 
 logger = logging.getLogger(__name__)
 
-DOC_FORMAT = "title|text v1"
-QUERY_PREFIX = "task: question answering | query: "
-MAX_INPUT_CHARS = 20000            # ~5k tokens: far below the 8,192-token limit, so nothing is cut
+# How each supported Gemini embedding model is driven. Documents and questions must be embedded
+# the same way the model expects, or search quality drops.
+#  - gemini-embedding-2: no task_type support; Google's documented text prefixes; auto-normalised.
+#  - gemini-embedding-001: task_type RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY; vectors are only
+#    normalised at 3072 dims, so they are normalised here; input limit reported as 2,048 tokens,
+#    so the guard is set well below that (Google would silently truncate longer text).
+MODEL_PROFILES = {
+    "gemini-embedding-2": {
+        "doc_format": "title|text v1", "query_prefix": "task: question answering | query: ",
+        "doc_task": None, "query_task": None, "normalize": False, "max_chars": 20000,
+    },
+    "gemini-embedding-001": {
+        "doc_format": "task_type RETRIEVAL_DOCUMENT v1", "query_prefix": "",
+        "doc_task": "RETRIEVAL_DOCUMENT", "query_task": "RETRIEVAL_QUERY", "normalize": True, "max_chars": 6000,
+    },
+}
+MAX_INPUT_CHARS = 20000            # absolute ceiling for any model
+
+
+def profile(model=None):
+    model = model or settings.EMBEDDING_MODEL
+    if model not in MODEL_PROFILES:
+        raise EmbeddingError(f"Unsupported embedding model '{model}'. Supported: {', '.join(MODEL_PROFILES)}")
+    return MODEL_PROFILES[model]
 
 
 class EmbeddingError(Exception):
@@ -50,13 +71,15 @@ def _client():
     return genai.Client(api_key=key)
 
 
-def document_input(chunk):
+def document_input(chunk, model=None):
+    if profile(model)["doc_task"]:                       # task_type models: the chunk text as is
+        return chunk.embedding_text                     # (its header already names source/section/pages)
     title = " > ".join(chunk.section_path) if chunk.section_path else "none"
     return f"title: {title} | text: {chunk.embedding_text}"
 
 
-def query_input(question):
-    return f"{QUERY_PREFIX}{question}"
+def query_input(question, model=None):
+    return f"{profile(model)['query_prefix']}{question}"
 
 
 def _sha(text):
@@ -109,12 +132,12 @@ def _suggested_delay(exc):
     return None
 
 
-def _call(client, texts, model, dims, attempts=8):
+def _call(client, texts, model, dims, attempts=8, task_type=None):
     """Embed a batch; one vector per text. Paced to the token budget; retries rate limits and
     server errors, waiting as long as Google asks (or with exponential backoff)."""
     from google.genai import errors, types
     contents = [types.Content(parts=[types.Part(text=t)]) for t in texts]
-    config = types.EmbedContentConfig(output_dimensionality=dims)
+    config = types.EmbedContentConfig(output_dimensionality=dims, task_type=task_type)
     tokens = _estimate_tokens(texts)
     delay = 10
     for attempt in range(1, attempts + 1):
@@ -136,12 +159,17 @@ def _call(client, texts, model, dims, attempts=8):
             delay = min(delay * 2, 90)
 
 
-def _as_vector(values, dims):
+def _as_vector(values, dims, normalize=False):
     """Validate a model output and return it as float32 (the precision pgvector stores)."""
-    v = np.asarray(values, dtype=np.float32)
+    v = np.asarray(values, dtype=np.float64)
     if v.shape != (dims,) or not np.all(np.isfinite(v)):
         raise EmbeddingError(f"bad vector: shape {v.shape}, expected ({dims},)")
-    return v
+    if normalize:
+        n = np.linalg.norm(v)
+        if n == 0:
+            raise EmbeddingError("zero vector returned by the model")
+        v = v / n
+    return v.astype(np.float32)
 
 
 def vector_hash(v):
@@ -164,12 +192,14 @@ def embed_email(email, model=None, dims=None, progress=None):
     dims = dims or settings.EMBEDDING_DIMS
     started = time.monotonic()
     chunks = list(eligible_chunks(email).order_by("run_id", "chunk_index"))
+    prof = profile(model)
+    call_kw = {"task_type": prof["doc_task"]} if prof["doc_task"] else {}
 
     existing = {e.chunk_id: e for e in ChunkEmbedding.objects.filter(chunk__in=chunks, model=model, dims=dims)}
     todo, skipped = [], 0
     for c in chunks:
-        text = document_input(c)
-        if len(text) > MAX_INPUT_CHARS:
+        text = document_input(c, model)
+        if len(text) > min(MAX_INPUT_CHARS, prof["max_chars"]):
             raise EmbeddingError(f"chunk {c.id} is {len(text)} chars; refusing to let the model truncate it")
         prev = existing.get(c.id)
         if prev and prev.input_sha256 == _sha(text):
@@ -181,13 +211,13 @@ def embed_email(email, model=None, dims=None, progress=None):
     written = 0
     for start in range(0, len(todo), settings.EMBEDDING_BATCH):
         batch = todo[start:start + settings.EMBEDDING_BATCH]
-        vectors = _call(client, [t for _, t in batch], model, dims)
+        vectors = _call(client, [t for _, t in batch], model, dims, **call_kw)
         with transaction.atomic():                       # each batch commits whole or not at all
             for (c, text), values in zip(batch, vectors):
-                v = _as_vector(values, dims)
+                v = _as_vector(values, dims, prof["normalize"])
                 ChunkEmbedding.objects.update_or_create(
                     chunk=c, model=model, dims=dims,
-                    defaults={"input_format": DOC_FORMAT, "input_sha256": _sha(text),
+                    defaults={"input_format": prof["doc_format"], "input_sha256": _sha(text),
                               "embedding": v, "vector_sha256": vector_hash(v)})
         written += len(batch)
         if progress:
@@ -240,7 +270,10 @@ def _write_receipt(email, report):
 def embed_query(question, model=None, dims=None):
     model = model or settings.EMBEDDING_MODEL
     dims = dims or settings.EMBEDDING_DIMS
-    return np.asarray(_call(_client(), [query_input(question)], model, dims)[0], dtype=np.float32)
+    prof = profile(model)
+    call_kw = {"task_type": prof["query_task"]} if prof["query_task"] else {}
+    values = _call(_client(), [query_input(question, model)], model, dims, **call_kw)[0]
+    return _as_vector(values, dims, prof["normalize"])
 
 
 def search(email, question, top_k=8, model=None, dims=None):

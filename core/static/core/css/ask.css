@@ -1,0 +1,112 @@
+/* Ask page only. Every rule is scoped under .ask-page so no other page is affected. */
+
+.ask-page { max-width: 860px; }
+
+/* Long text: always wrap, never cut off, never overflow sideways. */
+.ask-page .q-text,
+.ask-page .history-question,
+.ask-page .question-display,
+.ask-page .answer,
+.ask-page #index-message,
+.ask-page td,
+.ask-page .evidence summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+/* ---- header ---- */
+.ask-page .ask-header { margin-bottom: 1rem; }
+.ask-page .ask-header h2 { margin: 0 0 .25rem; }
+.ask-page .ask-subject { margin: 0 0 .35rem; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.ask-page .ask-back { font-size: .9rem; color: var(--brand); text-decoration: none; }
+.ask-page .ask-back:hover { text-decoration: underline; }
+
+/* ---- index status ---- */
+.ask-page .index-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .6rem; line-height: 1.45; }
+.ask-page .index-status #index-message { flex: 1 1 260px; }
+.ask-page .index-hint { flex-basis: 100%; font-size: .88rem; }
+
+/* ---- question form ---- */
+.ask-page .ask-form { padding: 1.1rem 1.25rem; }
+.ask-page .ask-label { font-weight: 600; display: block; }
+.ask-page .question-box {
+  min-height: 5.5rem; max-height: 22rem; resize: vertical; line-height: 1.5;
+  overflow-y: auto; transition: border-color .15s, box-shadow .15s;
+}
+.ask-page .question-box:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(47, 91, 234, .15); }
+.ask-page .ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: .75rem; }
+.ask-page .ask-actions .btn.primary { margin-top: 0; }
+.ask-page #ask-status { flex: 1 1 200px; }
+.ask-page .char-count { margin-left: auto; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.ask-page .char-count.near-limit { color: var(--err); }
+
+/* ---- section headings ---- */
+.ask-page .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: .25rem 1rem; margin-bottom: .6rem; }
+.ask-page .section-head h3 { margin: 0; font-size: 1.02rem; }
+.ask-page .section-head .muted { font-size: .85rem; }
+
+/* ---- suggested questions: full text, wrapped ---- */
+.ask-page .suggestion-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.ask-page .suggestion {
+  display: flex; align-items: flex-start; gap: .7rem; width: 100%; text-align: left;
+  background: #f8faff; border: 1px solid #dde4f4; border-radius: 8px; padding: .65rem .8rem;
+  color: var(--ink); font: inherit; font-weight: 400; cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.ask-page .suggestion:hover { background: #eef2ff; border-color: #c7d2fe; }
+.ask-page .suggestion:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.ask-page .q-label {
+  flex: 0 0 auto; min-width: 2.4rem; text-align: center; font-weight: 700; font-size: .82rem;
+  color: var(--brand); background: #e0e7ff; border-radius: 6px; padding: .15rem .45rem; margin-top: .05rem;
+}
+.ask-page .q-text { flex: 1 1 auto; min-width: 0; line-height: 1.5; }
+
+/* ---- result ---- */
+.ask-page .question-display {
+  margin: .4rem 0 .8rem; padding: .6rem .8rem; background: #f6f8fb; border-left: 3px solid var(--brand);
+  border-radius: 0 6px 6px 0; line-height: 1.5;
+}
+.ask-page .question-display .q-caption { display: block; font-size: .78rem; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .03em; margin-bottom: .15rem; white-space: normal; }
+.ask-page .result-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; margin: 0; }
+.ask-page .answer { line-height: 1.6; margin: .2rem 0 .4rem; }
+
+/* ---- history ---- */
+.ask-page .history-list { list-style: none; margin: 0; padding: 0; }
+.ask-page .history-item { padding: .65rem 0; border-top: 1px solid #edf0f6; }
+.ask-page .history-item:first-child { border-top: 0; padding-top: .2rem; }
+.ask-page .history-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; font-size: .85rem; }
+.ask-page .history-question { margin: .3rem 0 0; line-height: 1.5; }
+
+/* ---- small screens ---- */
+@media (max-width: 700px) {
+  .ask-page .ask-form, .ask-page .card { padding: .85rem .9rem; }
+  .ask-page .suggestion { padding: .6rem .65rem; gap: .55rem; }
+  .ask-page .char-count { margin-left: 0; }
+}
+
+/* ---- grounding: citation chips and sources ---- */
+.ask-page .cite-chip {
+  display: inline-flex; align-items: center; gap: .25rem; margin: 0 .15rem; padding: .05rem .5rem;
+  font: inherit; font-size: .78rem; font-weight: 600; line-height: 1.5; white-space: nowrap; vertical-align: baseline;
+  border-radius: 999px; border: 1px solid #c7d2fe; background: #eef2ff; color: var(--brand); cursor: pointer;
+}
+.ask-page .cite-chip.email { background: #ecfdf3; border-color: #a6e3c3; color: #0d6b4d; }
+.ask-page .cite-chip.uncertain { border-style: dashed; }
+.ask-page .cite-chip.unknown { background: #fde4e1; border-color: #f3b8ae; color: var(--err); cursor: default; }
+.ask-page .cite-chip:hover:not(.unknown) { filter: brightness(.96); }
+.ask-page .cite-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.ask-page .chips .cite-chip { margin: .1rem .2rem .1rem 0; }
+.ask-page .operand { margin: .1rem 0; }
+.ask-page .small { font-size: .85rem; margin: .2rem 0 .5rem; }
+.ask-page .sources-list { list-style: none; margin: 0; padding: 0; }
+.ask-page .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .45rem 0;
+  border-top: 1px solid #edf0f6; }
+.ask-page .source-row:first-child { border-top: 0; }
+.ask-page .source-detail { flex: 1 1 240px; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
+.ask-page .evidence.cited summary { font-weight: 600; }
+.ask-page .evidence { border-radius: 6px; padding: .15rem .35rem; }
+.ask-page .evidence.flash { animation: ask-flash 1.6s ease-out; }
+@keyframes ask-flash { 0% { background: #fff3c4; } 100% { background: transparent; } }

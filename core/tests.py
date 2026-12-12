@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pypdfium2 as pdfium
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone as dj_tz
 
@@ -481,12 +482,12 @@ class EmbeddingTests(TestCase):
         self.addCleanup(patcher.stop)
 
     def test_embeds_all_verifies_and_rerun_creates_no_duplicates(self):
-        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)) as call:
+        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d, **kw: _fake_vectors(t, m, d)) as call:
             r = emb.embed_email(self.email)
         self.assertTrue(r["complete"])
         self.assertEqual((r["eligible_chunks"], r["embedded_chunks"], r["embedded_now"]), (3, 3, 3))
         self.assertEqual(call.call_count, 2)                         # batch size 2 -> 2 requests
-        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)) as call:
+        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d, **kw: _fake_vectors(t, m, d)) as call:
             r = emb.embed_email(self.email)
         self.assertEqual((r["embedded_now"], r["skipped_unchanged"]), (0, 3))
         call.assert_not_called()
@@ -494,7 +495,7 @@ class EmbeddingTests(TestCase):
 
     def test_api_failure_stores_nothing_for_that_batch_and_reports_missing(self):
         calls = {"n": 0}
-        def flaky(c, texts, m, d):
+        def flaky(c, texts, m, d, **kw):
             calls["n"] += 1
             if calls["n"] == 2:
                 raise emb.EmbeddingError("Gemini API error 503: unavailable")
@@ -503,17 +504,17 @@ class EmbeddingTests(TestCase):
             with self.assertRaises(emb.EmbeddingError):
                 emb.embed_email(self.email)
         self.assertEqual(ChunkEmbedding.objects.count(), 2)          # first batch only
-        rec = emb.reconcile(self.email, "gemini-embedding-2", 16)
+        rec = emb.reconcile(self.email, settings.EMBEDDING_MODEL, 16)
         self.assertFalse(rec["complete"])
         self.assertEqual(len(rec["missing"]), 1)
 
     def test_corrupted_stored_vector_is_detected(self):
-        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)):
+        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d, **kw: _fake_vectors(t, m, d)):
             emb.embed_email(self.email)
         e = ChunkEmbedding.objects.first()
         e.embedding = _np.zeros(16, dtype=_np.float32)        # tampered: hash and norm now wrong
         e.save()
-        rec = emb.reconcile(self.email, "gemini-embedding-2", 16)
+        rec = emb.reconcile(self.email, settings.EMBEDDING_MODEL, 16)
         self.assertFalse(rec["complete"])
         self.assertEqual(len(rec["invalid_vectors"]), 1)
 
@@ -523,7 +524,7 @@ class EmbeddingTests(TestCase):
             emb.embed_email(self.email)
 
     def test_search_ranks_by_stored_vectors(self):
-        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)):
+        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d, **kw: _fake_vectors(t, m, d)):
             emb.embed_email(self.email)
             target = Chunk.objects.get(chunk_index=1)
             same = _np.asarray(_fake_vectors([emb.document_input(target)], None, 16)[0], dtype=_np.float32)
@@ -537,7 +538,7 @@ class EmbeddingTests(TestCase):
         for i in range(3, 12):
             Chunk.objects.create(email=self.email, chunk_index=i, kind="text",
                                  embedding_text=f"Paragraph {i}", display_text="x", content_sha256="h")
-        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d: _fake_vectors(t, m, d)):
+        with mock.patch.object(emb, "_call", side_effect=lambda c, t, m, d, **kw: _fake_vectors(t, m, d)):
             emb.embed_email(self.email)
         q = _np.asarray(_fake_vectors(["some question"], None, 16)[0], dtype=_np.float32)
         brute = sorted(((float(_np.dot(_np.asarray(e.embedding), q)), e.chunk_id)
@@ -558,8 +559,36 @@ class EmbeddingTests(TestCase):
 
     def test_document_and_query_formats(self):
         c = Chunk(embedding_text="T", section_path=["A", "B"])
-        self.assertEqual(emb.document_input(c), "title: A > B | text: T")
-        self.assertEqual(emb.query_input("q?"), "task: question answering | query: q?")
+        self.assertEqual(emb.document_input(c, "gemini-embedding-2"), "title: A > B | text: T")
+        self.assertEqual(emb.query_input("q?", "gemini-embedding-2"), "task: question answering | query: q?")
+        self.assertEqual(emb.document_input(c, "gemini-embedding-001"), "T")          # task_type instead
+        self.assertEqual(emb.query_input("q?", "gemini-embedding-001"), "q?")
+
+    @override_settings(EMBEDDING_MODEL="gemini-embedding-001")
+    def test_embedding_001_uses_task_types_and_normalises(self):
+        seen = []
+        def raw(c, texts, m, d, **kw):                        # un-normalised output, like 001 below 3072 dims
+            seen.append(kw.get("task_type"))
+            return [[3.0] + [4.0] + [0.0] * (d - 2) for _ in texts]
+        with mock.patch.object(emb, "_call", side_effect=raw):
+            r = emb.embed_email(self.email)
+            q = emb.embed_query("anything")
+        self.assertTrue(r["complete"], r)                     # reconcile checks every norm is 1.0
+        self.assertEqual(set(seen[:-1]), {"RETRIEVAL_DOCUMENT"})
+        self.assertEqual(seen[-1], "RETRIEVAL_QUERY")
+        self.assertAlmostEqual(float(_np.linalg.norm(q)), 1.0, places=5)
+        self.assertEqual(set(ChunkEmbedding.objects.values_list("model", flat=True)), {"gemini-embedding-001"})
+
+    @override_settings(EMBEDDING_MODEL="gemini-embedding-001")
+    def test_embedding_001_refuses_text_it_would_truncate(self):
+        Chunk.objects.filter(chunk_index=0).update(embedding_text="x" * 6001)
+        with self.assertRaises(emb.EmbeddingError):
+            emb.embed_email(self.email)
+
+    @override_settings(EMBEDDING_MODEL="some-other-model")
+    def test_unknown_model_is_refused(self):
+        with self.assertRaises(emb.EmbeddingError):
+            emb.embed_email(self.email)
 
 
 # ---------------------------------------------------------------- query phase
@@ -604,6 +633,22 @@ class VerifierTests(SimpleTestCase):
         self.assertTrue(verifier.verify(ok, ids)["ok"])
         bad = {"claims": [{"text": "x", "kind": "reported", "evidence_ids": ["E9"], "quoted_values": []}], "calculations": []}
         self.assertFalse(verifier.verify(bad, ids)["ok"])
+
+    def test_reported_fact_must_cite_a_document_page(self):
+        from types import SimpleNamespace as NS
+        ids = {"E1": NS(chunk=NS(kind="email_message", embedding_text="Accounts for the year ended 31 March 2025")),
+               "E4": NS(chunk=NS(kind="text", embedding_text="Page 2 | for the year ended 31 March 2025"))}
+        email_only = {"claims": [{"text": "Period", "kind": "reported", "evidence_ids": ["E1"],
+                                  "quoted_values": ["31 March 2025"]}], "calculations": []}
+        r = verifier.verify(email_only, ids)
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("not a document page" in i for i in r["issues"]))
+        with_page = {"claims": [{"text": "Period", "kind": "reported", "evidence_ids": ["E1", "E4"],
+                                 "quoted_values": ["31 March 2025"]}], "calculations": []}
+        self.assertTrue(verifier.verify(with_page, ids)["ok"])
+        instruction = {"claims": [{"text": "Use Group", "kind": "email_instruction", "evidence_ids": ["E1"],
+                                   "quoted_values": []}], "calculations": []}
+        self.assertTrue(verifier.verify(instruction, ids)["ok"])           # instructions may cite email only
 
 
 @override_settings(AUTO_EMBED=False)        # chunks here have no vectors; not 'indexing'
@@ -771,7 +816,7 @@ class WorkerTests(TestCase):
     @override_settings(AUTO_EMBED=True, EMBEDDING_DIMS=8)
     def test_extract_then_embed_automatically(self):
         att = self._att()
-        fake = lambda client, texts, model, dims, attempts=6: [[1.0] + [0.0] * (dims - 1) for _ in texts]
+        fake = lambda client, texts, model, dims, attempts=6, **kw: [[1.0] + [0.0] * (dims - 1) for _ in texts]
         with mock.patch("core.services.embeddings._call", side_effect=fake) as call, \
                 mock.patch("core.services.embeddings._client", return_value=object()):
             worker.run_worker(once=True, log=lambda m: None)
@@ -810,6 +855,7 @@ class WorkerTests(TestCase):
         finally:
             worker._unlock()
 
+    @override_settings(EXTRA_PAGES_ENABLED=True)
     def test_details_page_shows_extraction_status(self):
         att = self._att()
         page = self.client.get(f"/emails/{self.email.id}/")
@@ -870,7 +916,7 @@ class IndexStatusTests(TestCase):
 
     def _vector(self, chunk):
         v = _np.asarray([1, 0, 0, 0], dtype=_np.float32)
-        ChunkEmbedding.objects.create(chunk=chunk, model="gemini-embedding-2", dims=4, input_format="x",
+        ChunkEmbedding.objects.create(chunk=chunk, model=settings.EMBEDDING_MODEL, dims=4, input_format="x",
                                       input_sha256="x", embedding=v, vector_sha256=emb.vector_hash(v))
 
     def _post(self, **body):
@@ -925,3 +971,32 @@ class IndexStatusTests(TestCase):
         data = self.client.get(f"/api/emails/{self.email.id}/index-status/").json()
         self.assertEqual(data["state"], "indexing")
         self.assertContains(self.client.get(f"/emails/{self.email.id}/ask/"), "Indexing in progress")
+
+
+class PublicPagesTests(TestCase):
+    """Only the Upload and Ask pages are served unless EXTRA_PAGES is enabled."""
+
+    def setUp(self):
+        self.email = EmailRecord.objects.create(original_filename="t.eml", original_path="x", sha256="0", subject="S")
+
+    @override_settings(EXTRA_PAGES_ENABLED=False)
+    def test_only_upload_and_ask_are_available(self):
+        self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertEqual(self.client.get(f"/emails/{self.email.id}/ask/").status_code, 200)
+        self.assertEqual(self.client.get(f"/emails/{self.email.id}/").status_code, 404)
+        self.assertEqual(self.client.get(f"/emails/{self.email.id}/security/").status_code, 404)
+        page = self.client.get(f"/emails/{self.email.id}/ask/").content.decode()
+        self.assertNotIn(f"/emails/{self.email.id}/\"", page)          # no link to the details page
+        self.assertNotIn("/security/", page)
+
+    @override_settings(EXTRA_PAGES_ENABLED=True)
+    def test_extra_pages_can_be_switched_back_on(self):
+        self.assertEqual(self.client.get(f"/emails/{self.email.id}/").status_code, 200)
+        self.assertEqual(self.client.get(f"/emails/{self.email.id}/security/").status_code, 200)
+
+    def test_upload_redirects_to_the_ask_page(self):
+        from django.urls import reverse
+        self.assertEqual(reverse("core:ask_page", args=[self.email.id]), f"/emails/{self.email.id}/ask/")
+        import inspect
+        from core import views
+        self.assertIn('reverse("core:ask_page"', inspect.getsource(views.email_upload_api))

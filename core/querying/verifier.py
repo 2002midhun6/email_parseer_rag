@@ -79,6 +79,7 @@ def _matches(expected, stated):
 
 def verify(data, id_map):
     text_of = {eid: ev.chunk.embedding_text for eid, ev in id_map.items()}
+    is_email = {eid: getattr(ev.chunk, "kind", "") == "email_message" for eid, ev in id_map.items()}
     issues, claims_out, calcs_out = [], [], []
 
     for i, claim in enumerate(data.get("claims", []), start=1):
@@ -87,6 +88,9 @@ def verify(data, id_map):
         problems = [f"unknown evidence id(s) {unknown}"] if unknown else []
         if claim.get("kind") in ("reported", "email_instruction") and not [e for e in ids if e in text_of]:
             problems.append("factual claim cites no evidence")
+        if (claim.get("kind") == "reported" and [e for e in ids if e in text_of]
+                and all(is_email.get(e) for e in ids if e in text_of)):
+            problems.append("reported fact cites only email messages, not a document page")
         cited = " ".join(text_of[e] for e in ids if e in text_of)
         for val in claim.get("quoted_values", []):
             if not value_in_text(val, cited):

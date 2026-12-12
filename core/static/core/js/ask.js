@@ -19,14 +19,69 @@
     unsupported: "Not supported by the sources", failed: "Failed",
   };
 
+  // "p. 12", "pp. 228–229" (consecutive) or "pp. 98, 100, 101"
+  function pagesLabel(pages) {
+    const ps = [...new Set((pages || []).map(Number))].sort((a, b) => a - b);
+    if (!ps.length) return "";
+    if (ps.length === 1) return `p. ${ps[0]}`;
+    const consecutive = ps.every((n, i) => i === 0 || n === ps[i - 1] + 1);
+    return consecutive ? `pp. ${ps[0]}–${ps[ps.length - 1]}` : `pp. ${ps.join(", ")}`;
+  }
+
+  // Short text for an inline chip: where the statement comes from.
+  function shortLabel(ev) {
+    if (ev.email_message) {
+      const m = ev.email_message;
+      return `Email ${m.chronological_index + 1}${m.is_latest ? " · latest" : ""}`;
+    }
+    const where = pagesLabel(ev.pages) || "document";
+    return ev.kind === "table" ? `${where} · table` : where;
+  }
+
   function sourceLabel(ev) {
     if (ev.email_message) {
       const m = ev.email_message;
       return `Email message ${m.chronological_index + 1}${m.is_latest ? " (latest)" : ""} · ${m.sender} · ${m.sent}`;
     }
-    const pages = ev.pages && ev.pages.length ? `p. ${ev.pages.join(", ")}` : "";
     const section = ev.section_path && ev.section_path.length ? ev.section_path.join(" › ") : "";
-    return [ev.kind, pages, section].filter(Boolean).join(" · ");
+    return ["Financial document", ev.kind, pagesLabel(ev.pages), section].filter(Boolean).join(" · ");
+  }
+
+  const CITE_RE = /\[(E\d+(?:\s*,\s*E\d+)*)\]/g;          // [E3] or [E3, E8]
+  const citedIn = text => [...(text || "").matchAll(CITE_RE)].flatMap(m => m[1].split(/\s*,\s*/));
+
+  function openEvidence(id) {
+    const d = document.getElementById(`ev-${id}`);
+    if (!d) return;
+    d.open = true;
+    d.scrollIntoView({ behavior: "smooth", block: "center" });
+    d.classList.remove("flash");
+    void d.offsetWidth;                                    // restart the highlight animation
+    d.classList.add("flash");
+  }
+
+  function chip(id, evById) {
+    const ev = evById[id];
+    const b = el("button", { cls: `cite-chip${ev ? (ev.email_message ? " email" : " doc") : " unknown"}${ev && ev.uncertain ? " uncertain" : ""}`,
+                             text: ev ? shortLabel(ev) : `unknown source ${id}` });
+    b.type = "button";
+    b.title = ev ? `${id} · ${sourceLabel(ev)}${ev.uncertain ? " · contains uncertain OCR readings" : ""}\nClick to see the exact text`
+                 : `${id} was not among the retrieved evidence`;
+    if (ev) b.addEventListener("click", () => openEvidence(id));
+    return b;
+  }
+
+  // Answer text with each [E#] replaced by a readable, clickable source chip.
+  function answerWithChips(text, evById) {
+    const p = el("p", { cls: "answer" });
+    let last = 0;
+    for (const m of (text || "").matchAll(CITE_RE)) {
+      if (m.index > last) p.appendChild(document.createTextNode(text.slice(last, m.index)));
+      m[1].split(/\s*,\s*/).forEach(id => p.appendChild(chip(id, evById)));
+      last = m.index + m[0].length;
+    }
+    if (last < (text || "").length) p.appendChild(document.createTextNode(text.slice(last)));
+    return p;
   }
 
   function render(r) {
@@ -34,11 +89,13 @@
     const evById = Object.fromEntries((r.evidence || []).map(e => [e.evidence_id, e]));
     const v = r.verification || {};
 
+    const question = el("div", { cls: "question-display" },
+      el("span", { cls: "q-caption", text: "Question" }), document.createTextNode(r.question));
     const head = el("div", { cls: "card" },
-      el("p", {}, el("span", { cls: `badge ${r.status}`, text: STATUS[r.status] || r.status }),
-        el("span", { cls: "muted", text: `  ${r.llm_model} · ${(r.latency_ms / 1000).toFixed(1)} s` })),
-      el("p", { cls: "muted", text: `Q: ${r.question}` }),
-      el("p", { cls: "answer", text: r.answer || r.error || "(no answer)" }));
+      el("p", { cls: "result-meta" }, el("span", { cls: `badge ${r.status}`, text: STATUS[r.status] || r.status }),
+        el("span", { cls: "muted", text: `${r.llm_model} · ${(r.latency_ms / 1000).toFixed(1)} s` })),
+      question,
+      r.answer ? answerWithChips(r.answer, evById) : el("p", { cls: "answer", text: r.error || "(no answer)" }));
     if (r.error) head.appendChild(el("p", { cls: "error", text: r.error }));
     const idx = (r.usage || {}).index;
     if (idx && idx.state !== "ready") {
@@ -52,14 +109,35 @@
     }
     out.appendChild(head);
 
+    // Every source the answer relies on, in order of first use: the grounding of the answer.
+    const used = [...new Set([
+      ...citedIn(r.answer),
+      ...(r.claims || []).flatMap(c => c.evidence_ids || []),
+      ...(r.calculations || []).flatMap(c => (c.operands || []).map(o => o.evidence_id)),
+    ])].filter(id => evById[id]);
+    if (used.length) {
+      const rows = used.map(id => {
+        const ev = evById[id];
+        const detail = ev.email_message
+          ? `${ev.email_message.sender} · ${ev.email_message.sent}`
+          : (ev.section_path && ev.section_path.length ? ev.section_path.join(" › ") : "Financial document");
+        return el("li", { cls: "source-row" }, chip(id, evById),
+          el("span", { cls: "source-detail", text: detail }),
+          ev.uncertain ? el("span", { cls: "badge partial", text: "uncertain OCR" }) : null);
+      });
+      out.appendChild(el("div", { cls: "card sources-used" },
+        el("strong", { text: `Sources used (${used.length})` }),
+        el("p", { cls: "muted small", text: "Where each part of the answer comes from. Click a source to read the exact text." }),
+        el("ul", { cls: "sources-list" }, rows)));
+    }
+
     if (r.claims && r.claims.length) {
       const rows = r.claims.map((c, i) => {
         const chk = (v.claims || [])[i];
         return el("tr", {},
           el("td", { text: c.text }),
           el("td", { text: c.kind }),
-          el("td", {}, ...(c.evidence_ids || []).map(id =>
-            el("div", { cls: "cite", text: `${id}: ${evById[id] ? sourceLabel(evById[id]) : "unknown"}` }))),
+          el("td", { cls: "chips" }, ...(c.evidence_ids || []).map(id => chip(id, evById))),
           el("td", { text: chk ? (chk.ok ? "✓" : "✗ " + chk.problems.join("; ")) : "" }));
       });
       out.appendChild(el("div", { cls: "card scroll" }, el("strong", { text: "Claims and sources" }),
@@ -71,7 +149,8 @@
         const chk = (v.calculations || [])[i] || {};
         return el("tr", {},
           el("td", { text: c.description }),
-          el("td", { text: c.operands.map(o => `${o.label} = ${o.value} [${o.evidence_id}]`).join("; ") }),
+          el("td", {}, ...c.operands.map(o => el("div", { cls: "operand" },
+            document.createTextNode(`${o.label} = ${o.value} `), chip(o.evidence_id, evById)))),
           el("td", { text: c.result }),
           el("td", { text: chk.python_result ?? "—" }),
           el("td", { text: chk.ok ? "✓" : "✗ " + (chk.problems || []).join("; ") }));
@@ -87,10 +166,18 @@
     }
 
     if (r.evidence && r.evidence.length) {
-      const items = r.evidence.map(e => el("details", { cls: "evidence" },
-        el("summary", { text: `${e.evidence_id} · ${sourceLabel(e)}${e.uncertain ? " · uncertain reading" : ""}` }),
-        el("pre", { cls: "body-text", text: e.text })));
-      out.appendChild(el("div", { cls: "card" }, el("strong", { text: `Retrieved evidence (${r.evidence.length})` }), items));
+      const usedSet = new Set(used);
+      const items = r.evidence.map(e => {
+        const d = el("details", { cls: `evidence${usedSet.has(e.evidence_id) ? " cited" : ""}` },
+          el("summary", { text: `${shortLabel(e)} — ${sourceLabel(e)}${e.uncertain ? " · uncertain reading" : ""}`
+                                + (usedSet.has(e.evidence_id) ? "  ✓ cited" : "") }),
+          el("pre", { cls: "body-text", text: e.text }));
+        d.id = `ev-${e.evidence_id}`;
+        return d;
+      });
+      out.appendChild(el("div", { cls: "card" }, el("strong", { text: `Retrieved evidence (${r.evidence.length})` }),
+        el("p", { cls: "muted small", text: `${used.length} cited in the answer; the rest were searched but not used.` }),
+        items));
     }
   }
 
@@ -144,6 +231,20 @@
     }
   }
 
+  // ---- question box: grow with the text (up to the CSS max-height) and show the length ----
+  const counter = document.getElementById("char-count");
+  const maxLen = Number(box.getAttribute("maxlength")) || 2000;
+  function fitBox() {
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight + 2}px`;
+    if (counter) {
+      counter.textContent = `${box.value.length} / ${maxLen}`;
+      counter.classList.toggle("near-limit", box.value.length > maxLen * 0.9);
+    }
+  }
+  box.addEventListener("input", fitBox);
+  fitBox();
+
   form.addEventListener("submit", ev => {
     ev.preventDefault();
     const q = box.value.trim();
@@ -151,6 +252,8 @@
   });
   document.querySelectorAll(".link-q").forEach(b => b.addEventListener("click", () => {
     box.value = b.dataset.q;
+    fitBox();
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
     ask(b.dataset.q);
   }));
 })();

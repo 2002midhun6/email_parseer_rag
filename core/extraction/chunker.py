@@ -35,6 +35,9 @@ class ChunkDraft:
             self.pages.append(unit.page)
         if unit.page or unit.bbox:
             region = {"page": unit.page, "bbox": unit.bbox, "kind": unit.kind}
+            printed = unit.data.get("printed_page") if isinstance(unit.data, dict) else None
+            if printed:
+                region["printed_page"] = printed
             if region not in self.regions:
                 self.regions.append(region)
         self.uncertain |= unit.uncertain
@@ -57,6 +60,19 @@ def _sentences(text, limit):
     return pieces
 
 
+def _continues(a, b):
+    """b is the continuation of table a: marked 'continued', or the same column headers
+    (and not a different title). Two tables that merely have the same number of columns
+    (e.g. two financial statements on facing pages) are not joined."""
+    if "continued" in (b.get("title") or "").lower():
+        return True
+    cols_a, cols_b = a.get("columns") or [], b.get("columns") or []
+    if len(cols_a) != len(cols_b) or not any(cols_b):
+        return False
+    same_cols = [x.strip().lower() for x in cols_a] == [x.strip().lower() for x in cols_b]
+    return same_cols and (not b.get("title") or b.get("title") == a.get("title"))
+
+
 def join_continued_tables(units):
     """Join a table that continues onto the next page (same column count, no new title or a
     'continued' title, and nothing but margins between them)."""
@@ -65,9 +81,7 @@ def join_continued_tables(units):
         prev = next((p for p in reversed(out) if not p[1].excluded_reason), None)
         if (u.kind == U.TABLE and prev and prev[1].kind == U.TABLE and u.page and prev[1].page
                 and u.page == max(prev[1].data.get("pages", [prev[1].page])) + 1
-                and len(u.data.get("columns", [])) == len(prev[1].data.get("columns", []))
-                and (not u.data.get("title") or "continued" in u.data.get("title", "").lower()
-                     or u.data.get("title") == prev[1].data.get("title"))):
+                and _continues(prev[1].data, u.data)):
             base = prev[1]
             base.data["rows"] = base.data.get("rows", []) + u.data.get("rows", [])
             base.data["pages"] = sorted(set(base.data.get("pages", [base.page]) + [u.page]))
@@ -206,7 +220,12 @@ def _header(d, source_label):
         parts.append("Section: " + " > ".join(d.section_path))
     if d.pages:
         pages = sorted(p for p in d.pages if p)
-        parts.append(f"Page {pages[0]}" if len(pages) == 1 else f"Pages {pages[0]}-{pages[-1]}")
+        label = f"Page {pages[0]}" if len(pages) == 1 else f"Pages {pages[0]}-{pages[-1]}"
+        printed = sorted({r["printed_page"] for r in d.regions if r.get("printed_page")})
+        if printed:
+            label += (f" (printed page {printed[0]})" if len(printed) == 1
+                      else f" (printed pages {printed[0]}-{printed[-1]})")
+        parts.append(label)
     if d.kind == "table" and d.extra.get("row_groups", 1) > 1:
         parts.append(f"Table part {d.extra['row_group']} of {d.extra['row_groups']}")
     if d.uncertain:

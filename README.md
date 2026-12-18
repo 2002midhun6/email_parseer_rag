@@ -39,13 +39,13 @@ verification and readback.
 | Parsing | Headers, bodies, defects; splits the quoted thread into messages in date order | `core/services/email_parser.py`, `thread_parser.py` |
 | Security | Every attachment: quarantine → magic bytes → ClamAV (fail closed) → hash check → approved | `core/services/email_processor.py`, `antivirus_scanner.py` |
 | Page accounting | Counts pages with two libraries (must agree) and renders each page to PNG | `core/services/page_accounting.py` |
-| Extraction | Native text or Tesseract OCR, rotation detection, paragraphs/headings, table rows | `core/extraction/ocr.py`, `sources.py` |
+| Extraction | Native text or Tesseract OCR, rotation detection, paragraphs/headings; tables rebuilt from word layout (values aligned to their column headers, empty cells kept); printed page numbers read from the margins | `core/extraction/ocr.py`, `layout.py`, `sources.py` |
 | Cleaning | Unicode/ligatures, de-hyphenation, number parsing (`(1,234)` = negative), header/footer removal | `core/extraction/cleaner.py` |
 | Chunking | Structure-based: by heading/section, tables kept whole (headers repeated), no overlap, coverage check | `core/extraction/chunker.py` |
 | Embedding | Gemini embeddings, paced for rate limits, verified on read-back | `core/services/embeddings.py` |
 | Retrieval | Hybrid search merged with Reciprocal Rank Fusion; whole email thread always included | `core/querying/retriever.py` |
 | Answering | Gemini with strict rules: evidence only, latest email overrides, cite pages | `core/querying/answerer.py` |
-| Verification | Checks every citation, quoted value and calculation (recomputed in Python) | `core/querying/verifier.py` |
+| Verification | Checks every citation, quoted value and calculation (recomputed in Python); gives each claim its document page, and finds the page for email-only claims whose values appear in the document | `core/querying/verifier.py` |
 | Automation | Background worker: extraction → chunking → embedding after each upload | `core/services/worker.py` |
 
 ---

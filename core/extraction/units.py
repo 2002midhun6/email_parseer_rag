@@ -46,6 +46,7 @@ class PageResult:
     escalation_reason: str = ""
     error: str = ""
     usage: dict = field(default_factory=dict)  # API token usage when a model was called
+    printed_page: int | None = None # page number printed on the page itself, when read
 
 
 def table_to_text(data):

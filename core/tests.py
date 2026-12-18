@@ -267,6 +267,80 @@ class ChunkerTests(SimpleTestCase):
         self.assertIn("B — Estimate: 3", drafts[0].parts[0])
         self.assertEqual(cov["unmapped_units"], [])
 
+    def test_different_tables_on_consecutive_pages_are_not_joined(self):
+        a = {"title": "In £m", "unit": "£m", "columns": ["Note", "2024-25", "2023-24"],
+             "rows": [{"label": "Staff costs", "cells": ["5", "21", "209"]}]}
+        b = {"title": "In £m", "unit": "£m", "columns": ["Note", "31 March 2025", "31 March 2024"],
+             "rows": [{"label": "Inventory", "cells": ["", "23", "27"]}]}
+        units = [U.Unit(U.TABLE, "", 143, "t", data=a), U.Unit(U.TABLE, "", 144, "t", data=b)]
+        drafts, _ = chunker.build_chunks(units, "x")
+        self.assertEqual([d.pages for d in drafts], [[143], [144]])
+
+    def test_chunk_header_gives_printed_page(self):
+        u = U.Unit(U.PARAGRAPH, "Some text", 160, "t", data={"printed_page": 159})
+        drafts, _ = chunker.build_chunks([u], "Report.pdf")
+        self.assertIn("Page 160 (printed page 159)", drafts[0].header)
+
+
+def _table_scan():
+    """A page with a sentence, a two-column financial table (one row has an empty cell) and a
+    footer page number."""
+    img = Image.new("RGB", (1275, 1650), "white")
+    d = ImageDraw.Draw(img)
+    f = _font(28)
+    d.text((100, 120), "The reconciliation of the receivable balances is as follows:", fill="black", font=f)
+    d.text((100, 230), "Receivables (In £m)", fill="black", font=f)
+    right = {0: 900, 1: 1150}
+    for c, h in enumerate(["2024-25", "2023-24"]):
+        d.text((right[c], 230), h, fill="black", font=f, anchor="ra")
+    rows = [("Opening balance", "466", "435"), ("Fee and interest earned", "262", ""),
+            ("Fee paid", "(171)", "(239)"), ("Closing balance", "557", "196")]
+    y = 290
+    for label, a, b in rows:
+        d.text((100, y), label, fill="black", font=f)
+        for c, v in enumerate((a, b)):
+            if v:
+                d.text((right[c], y), v, fill="black", font=f, anchor="ra")
+        y += 55
+    d.text((100, 700), "These balances are reviewed every year by the department.", fill="black", font=f)
+    d.text((1150, 1560), "159", fill="black", font=f, anchor="ra")
+    return img
+
+
+class LayoutTableTests(SimpleTestCase):
+    def test_table_inside_a_page_is_rebuilt_with_columns_and_empty_cells(self):
+        from core.extraction import layout
+        img = _table_scan()
+        words = ocr.read_words(img)
+        units = ocr.page_units(words, *img.size, 7)
+        tables = [u for u in units if u.kind == U.TABLE]
+        self.assertEqual(len(tables), 1, [u.text for u in units])
+        t = tables[0].data
+        self.assertEqual(t["columns"], ["2024-25", "2023-24"])
+        self.assertEqual(t["unit"], "£m")
+        by_label = {r["label"]: r["cells"] for r in t["rows"]}
+        self.assertEqual(by_label["Opening balance"], ["466", "435"])
+        self.assertEqual(by_label["Fee and interest earned"], ["262", ""])     # empty cell stays empty
+        self.assertEqual(by_label["Fee paid"], ["(171)", "(239)"])
+        self.assertIn("Opening balance — 2024-25: 466; 2023-24: 435", tables[0].text)
+        prose = " ".join(u.text for u in units if u.kind != U.TABLE)
+        self.assertIn("reconciliation", prose)
+        self.assertNotIn("466", prose)                                         # each word in one unit
+        self.assertEqual([u.kind for u in units][:2], [U.PARAGRAPH, U.TABLE])   # reading order kept
+        self.assertEqual(layout.printed_page_number(words, img.size[1]), 159)
+
+    def test_prose_page_has_no_table(self):
+        img = _scan(["The departmental group reported total assets of 1,200",
+                     "and liabilities at the year end on 31 March 2025."] * 3)
+        units = ocr.page_units(ocr.read_words(img), *img.size, 1)
+        self.assertFalse([u for u in units if u.kind == U.TABLE])
+
+    def test_printed_page_numbers_must_follow_the_document_numbering(self):
+        from types import SimpleNamespace as NS
+        from core.extraction.pipeline import consistent_printed_pages
+        results = [NS(page=p, printed_page=p - 1) for p in range(2, 8)] + [NS(page=9, printed_page=2025)]
+        self.assertEqual(consistent_printed_pages(results), {p: p - 1 for p in range(2, 8)})
+
 
 class OcrTests(SimpleTestCase):
     def test_rotated_scan_is_made_upright_and_read(self):
@@ -640,7 +714,13 @@ class VerifierTests(SimpleTestCase):
                "E4": NS(chunk=NS(kind="text", embedding_text="Page 2 | for the year ended 31 March 2025"))}
         email_only = {"claims": [{"text": "Period", "kind": "reported", "evidence_ids": ["E1"],
                                   "quoted_values": ["31 March 2025"]}], "calculations": []}
-        r = verifier.verify(email_only, ids)
+        r = verifier.verify(email_only, ids)          # the value is on a document page: found by the check
+        self.assertTrue(r["ok"], r["issues"])
+        self.assertEqual(r["claims"][0]["grounding"], "corroborated")
+        self.assertEqual(r["claims"][0]["corroborating_evidence"], ["E4"])
+        not_in_doc = {"claims": [{"text": "Period", "kind": "reported", "evidence_ids": ["E1"],
+                                  "quoted_values": ["31 March 2026"]}], "calculations": []}
+        r = verifier.verify(not_in_doc, ids)
         self.assertFalse(r["ok"])
         self.assertTrue(any("not a document page" in i for i in r["issues"]))
         with_page = {"claims": [{"text": "Period", "kind": "reported", "evidence_ids": ["E1", "E4"],

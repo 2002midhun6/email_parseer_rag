@@ -34,6 +34,11 @@ class Command(BaseCommand):
             self.stdout.write(self.style.MIGRATE_HEADING(f"\n{label}. {q}"))
             self.stdout.write(f"status : {r.status}   ({r.latency_ms} ms, record {r.id})")
             self.stdout.write(f"answer : {r.answer_text or r.error_message}")
+            for c in r.verification.get("claims", []):
+                pages = ",".join(map(str, c.get("document_pages", []))) or "-"
+                printed = ",".join(map(str, c.get("printed_pages", [])))
+                self.stdout.write(f"  claim {c['claim']}: document page(s) {pages}"
+                                  f"{f' (printed {printed})' if printed else ''} [{c.get('grounding', '')}]")
             for issue in r.verification.get("issues", []):
                 self.stdout.write(self.style.WARNING(f"  check: {issue}"))
             for c in r.verification.get("calculations", []):

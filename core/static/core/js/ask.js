@@ -29,12 +29,21 @@
   }
 
   // Short text for an inline chip: where the statement comes from.
+  // "p. 144 (printed 143)" when the number printed on the page differs from the PDF page
+  function pageRef(ev) {
+    const where = pagesLabel(ev.pages);
+    const printed = [...new Set((ev.printed_pages || []).map(Number))].sort((a, b) => a - b);
+    if (!where || !printed.length || printed.join() === (ev.pages || []).map(Number).sort((a, b) => a - b).join()) return where;
+    const p = printed.length === 1 ? printed[0] : `${printed[0]}–${printed[printed.length - 1]}`;
+    return `${where} (printed ${p})`;
+  }
+
   function shortLabel(ev) {
     if (ev.email_message) {
       const m = ev.email_message;
       return `Email ${m.chronological_index + 1}${m.is_latest ? " · latest" : ""}`;
     }
-    const where = pagesLabel(ev.pages) || "document";
+    const where = pageRef(ev) || "document";
     return ev.kind === "table" ? `${where} · table` : where;
   }
 
@@ -44,7 +53,7 @@
       return `Email message ${m.chronological_index + 1}${m.is_latest ? " (latest)" : ""} · ${m.sender} · ${m.sent}`;
     }
     const section = ev.section_path && ev.section_path.length ? ev.section_path.join(" › ") : "";
-    return ["Financial document", ev.kind, pagesLabel(ev.pages), section].filter(Boolean).join(" · ");
+    return ["Financial document", ev.kind, pageRef(ev), section].filter(Boolean).join(" · ");
   }
 
   const CITE_RE = /\[(E\d+(?:\s*,\s*E\d+)*)\]/g;          // [E3] or [E3, E8]
@@ -82,6 +91,12 @@
     }
     if (last < (text || "").length) p.appendChild(document.createTextNode(text.slice(last)));
     return p;
+  }
+
+  function groundingText(chk) {
+    if (!chk.document_pages || !chk.document_pages.length) return chk.grounding === "email" ? "email only" : "—";
+    const ev = { pages: chk.document_pages, printed_pages: chk.printed_pages };
+    return pageRef(ev) + (chk.grounding === "corroborated" ? " (found by check)" : "");
   }
 
   function render(r) {
@@ -137,11 +152,15 @@
         return el("tr", {},
           el("td", { text: c.text }),
           el("td", { text: c.kind }),
-          el("td", { cls: "chips" }, ...(c.evidence_ids || []).map(id => chip(id, evById))),
+          el("td", { cls: "chips" }, ...(c.evidence_ids || []).map(id => chip(id, evById)),
+            ...(chk && chk.grounding === "corroborated"
+              ? [el("span", { cls: "muted small", text: " also in document: " }),
+                 ...chk.corroborating_evidence.map(id => chip(id, evById))] : [])),
+          el("td", { text: chk ? groundingText(chk) : "" }),
           el("td", { text: chk ? (chk.ok ? "✓" : "✗ " + chk.problems.join("; ")) : "" }));
       });
       out.appendChild(el("div", { cls: "card scroll" }, el("strong", { text: "Claims and sources" }),
-        el("table", {}, el("tr", {}, ["Claim", "Type", "Source", "Check"].map(h => el("th", { text: h }))), rows)));
+        el("table", {}, el("tr", {}, ["Claim", "Type", "Source", "Document page", "Check"].map(h => el("th", { text: h }))), rows)));
     }
 
     if (r.calculations && r.calculations.length) {

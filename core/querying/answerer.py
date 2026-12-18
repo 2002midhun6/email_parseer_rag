@@ -55,7 +55,9 @@ the document block(s) that show them, so the page is known; cite the email as we
 them. Use kind "reported" only for facts shown in a document block. Instructions, requests, \
 deadlines and approvals come from the email: kind "email_instruction". If a fact appears only in the \
 email and no document block confirms it, say "stated in the email; not confirmed in the document \
-evidence" and add it to missing_information."""
+evidence" and add it to missing_information.
+12. Grounding: when the question asks to confirm or report something about the document (period, scope, basis of comparatives, a figure, a statement, an opinion), cite at least one document block (the page) that shows it, even if the email also says it; an answer that cites only the email for such a fact is incomplete. Document headers give "Page N (printed page M)": N is the PDF page, M the number printed on the page.
+13. Tables are given row by row as "row label — column header: value; ...". Read a value together with its column header (period, scope such as Core Department & Agencies vs Departmental Group, restated or not); never take a value from a different column."""
 
 SCHEMA = {
     "type": "object",

@@ -1,5 +1,5 @@
 """Local OCR with Tesseract: page orientation, words with boxes and confidence, paragraphs,
-headings by size, and a row/column fallback for table-like pages. Also scores how hard a
+headings by size, and tables rebuilt from the word layout (see layout.py). Also scores how hard a
 page is (tables, graphics, low confidence) so the pipeline can escalate it to vision."""
 import re
 import statistics
@@ -7,6 +7,7 @@ import statistics
 import pytesseract
 from PIL import Image, ImageDraw
 
+from . import layout
 from . import units as U
 
 _NUMERIC = re.compile(r"^[(\-–£$€]?\d[\d,.]*%?\)?$")
@@ -123,32 +124,6 @@ def paragraphs(words, w, h, page, method="tesseract"):
     return units
 
 
-def table_from_rows(image, page, method="tesseract"):
-    """Fallback for table-like pages without vision: read as uniform rows (psm 6) and split
-    cells on wide horizontal gaps. Column headers are not inferred, so it is marked uncertain."""
-    w, h = image.size
-    words = read_words(image, psm=6)
-    if not words:
-        return []
-    char_w = statistics.median((x["x1"] - x["x0"]) / max(1, len(x["text"])) for x in words)
-    rows = []
-    for line in _lines(words):
-        cells, current = [], [line[0]]
-        for prev, cur in zip(line, line[1:]):
-            if cur["x0"] - prev["x1"] > 2.5 * char_w:
-                cells.append(current)
-                current = []
-            current.append(cur)
-        cells.append(current)
-        texts = [" ".join(x["text"] for x in c) for c in cells]
-        rows.append({"label": texts[0], "cells": texts[1:]})
-    data = {"title": "", "unit": "", "columns": [], "rows": rows,
-            "notes": "Rows and cells inferred from OCR layout; column headers not identified."}
-    return [U.Unit(kind=U.TABLE, text=U.table_to_text(data), page=page, method=method,
-                   bbox=_bbox(words, w, h), confidence=round(statistics.fmean(x["conf"] for x in words), 1),
-                   uncertain=True, data=data, notes=["table structure inferred by OCR heuristics"])]
-
-
 def ocr_image(image, page, low_conf):
     """Full Tesseract pass for one page image. Returns (PageResult, upright_image, words)."""
     upright, rotated, rot_conf = make_upright(image.convert("RGB"))
@@ -161,8 +136,18 @@ def ocr_image(image, page, low_conf):
     if not words:
         result.status = "blank"
         return result, upright, words
-    result.units = paragraphs(words, *upright.size, page)
+    result.printed_page = layout.printed_page_number(words, upright.size[1])
+    result.units = page_units(words, *upright.size, page)
     return result, upright, words
+
+
+def page_units(words, w, h, page, method="tesseract"):
+    """Tables rebuilt from the layout, then paragraphs from the words left over, in reading
+    order (top to bottom). Each word is in exactly one unit."""
+    tables, used = layout.find_tables(words, w, h, page, method)
+    rest = [wd for wd in words if id(wd) not in used]
+    units = paragraphs(rest, w, h, page, method) + tables
+    return sorted(units, key=lambda u: (u.bbox[1], u.bbox[0]) if u.bbox else (0, 0))
 
 
 def ocr_plain_text(image):

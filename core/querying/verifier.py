@@ -4,6 +4,10 @@
 - Quoted values: every value a claim quotes must literally appear in the evidence it cites.
 - Calculations: each operand must appear in its cited evidence; the result is recomputed
   with Decimal arithmetic and compared with the model's result.
+- Grounding: each claim gets the document pages it rests on. A claim that cites only the
+  email is matched against the retrieved document blocks: if every value it quotes is found
+  in one, that block's page is recorded as corroboration; a reported fact with no document
+  page at all is an issue.
 - Status: an "answered" result with failed checks is downgraded, so a bad answer is never
   shown as verified.
 """
@@ -77,6 +81,24 @@ def _matches(expected, stated):
     return abs(expected.quantize(places, rounding=ROUND_HALF_UP) - stated) <= places
 
 
+def _pages(chunk):
+    return [p for p in (getattr(chunk, "page_numbers", None) or []) if p]
+
+
+def _printed(chunk):
+    return sorted({r["printed_page"] for r in (getattr(chunk, "regions", None) or [])
+                   if isinstance(r, dict) and r.get("printed_page")})
+
+
+def corroborating_documents(values, text_of, is_email):
+    """Document evidence ids whose text contains every one of the quoted values."""
+    values = [v for v in values if (v or "").strip()]
+    if not values:
+        return []
+    return [eid for eid, text in text_of.items()
+            if not is_email.get(eid) and all(value_in_text(v, text) for v in values)]
+
+
 def verify(data, id_map):
     text_of = {eid: ev.chunk.embedding_text for eid, ev in id_map.items()}
     is_email = {eid: getattr(ev.chunk, "kind", "") == "email_message" for eid, ev in id_map.items()}
@@ -84,18 +106,30 @@ def verify(data, id_map):
 
     for i, claim in enumerate(data.get("claims", []), start=1):
         ids = claim.get("evidence_ids", [])
+        known = [e for e in ids if e in text_of]
         unknown = [e for e in ids if e not in text_of]
         problems = [f"unknown evidence id(s) {unknown}"] if unknown else []
-        if claim.get("kind") in ("reported", "email_instruction") and not [e for e in ids if e in text_of]:
+        if claim.get("kind") in ("reported", "email_instruction") and not known:
             problems.append("factual claim cites no evidence")
-        if (claim.get("kind") == "reported" and [e for e in ids if e in text_of]
-                and all(is_email.get(e) for e in ids if e in text_of)):
-            problems.append("reported fact cites only email messages, not a document page")
-        cited = " ".join(text_of[e] for e in ids if e in text_of)
+        cited = " ".join(text_of[e] for e in known)
         for val in claim.get("quoted_values", []):
             if not value_in_text(val, cited):
                 problems.append(f"value '{val}' not found in cited evidence")
-        claims_out.append({"claim": i, "ok": not problems, "problems": problems})
+
+        doc_ids = [e for e in known if not is_email.get(e)]
+        corroborated = []
+        if known and not doc_ids:                       # email-only: look for the same values in the document
+            corroborated = corroborating_documents(claim.get("quoted_values", []), text_of, is_email)
+            if claim.get("kind") == "reported" and not corroborated:
+                problems.append("reported fact cites only email messages, not a document page")
+        grounding = doc_ids or corroborated
+        pages = sorted({p for e in grounding for p in _pages(id_map[e].chunk)})
+        printed = sorted({p for e in grounding for p in _printed(id_map[e].chunk)})
+        claims_out.append({"claim": i, "ok": not problems, "problems": problems,
+                           "document_pages": pages, "printed_pages": printed,
+                           "grounding": "cited" if doc_ids else ("corroborated" if corroborated else
+                                                                ("email" if known else "none")),
+                           "corroborating_evidence": corroborated})
         issues += [f"claim {i}: {p}" for p in problems]
 
     for i, calc in enumerate(data.get("calculations", []), start=1):

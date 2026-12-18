@@ -100,6 +100,13 @@ def run_extraction(att, engine=None, pages=None, progress=None):
     if progress:
         progress(f"read {len(page_results)} page(s)")
 
+    # ---- printed page numbers (only those consistent with the document's numbering) ----
+    printed = consistent_printed_pages(page_results)
+    for r in page_results:
+        for u in r.units:
+            if r.page in printed:
+                u.data = {**(u.data or {}), "printed_page": printed[r.page]}
+
     # ---- clean ----
     all_units = [u for r in sorted(page_results, key=lambda r: r.page) for u in r.units]
     for u in all_units:
@@ -178,6 +185,7 @@ def run_extraction(att, engine=None, pages=None, progress=None):
         "pages_with_warnings": {r.page: r.error for r in page_results if r.error and r.status != "failed"},
         "pages_escalated": {r.page: r.escalation_reason for r in page_results if r.escalation_reason},
         "rotated_pages": {r.page: r.orientation_applied for r in page_results if r.orientation_applied},
+        "printed_pages": printed,
         "units_by_kind": _count(u.kind for u in all_units),
         "units_uncertain": sum(1 for u in all_units if u.uncertain),
         "chunks_by_kind": _count(d.kind for d in drafts),
@@ -197,6 +205,20 @@ def run_extraction(att, engine=None, pages=None, progress=None):
             status=ExtractionRun.Status.SUPERSEDED)
     write_receipts(run)
     return run
+
+
+def consistent_printed_pages(page_results, min_support=3):
+    """{physical page: printed page number}. A number read from a margin is kept only when its
+    offset from the physical page agrees with the offset most pages show, so a stray figure in
+    a footer (a year, a note number) is never reported as the page number."""
+    offsets = {r.page: r.page - r.printed_page for r in page_results if r.printed_page}
+    if not offsets:
+        return {}
+    counts = _count(offsets.values())
+    best, support = max(counts.items(), key=lambda kv: kv[1])
+    if support < min(min_support, len(page_results)):
+        return {}
+    return {page: page - best for page, off in offsets.items() if off == best}
 
 
 def _count(items):

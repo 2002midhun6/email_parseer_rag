@@ -21,6 +21,8 @@ def _evidence_payload(id_map):
         item = {
             "evidence_id": eid, "chunk_id": str(c.id), "kind": c.kind, "score": round(ev.score, 5),
             "ranks": ev.ranks, "always_included": ev.always_included, "pages": c.page_numbers,
+            "printed_pages": sorted({r["printed_page"] for r in (c.regions or [])
+                                     if isinstance(r, dict) and r.get("printed_page")}),
             "section_path": c.section_path, "regions": c.regions, "uncertain": c.has_uncertain_content,
             "header": c.embedding_text.split("\n", 1)[0], "text": c.display_text,
         }

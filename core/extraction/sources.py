@@ -38,8 +38,6 @@ def extract_page_image(image, page, engine):
             result.escalation_reason = f"{result.escalation_reason}; vision failed: {exc}".strip("; ")
             for u in result.units:
                 u.notes.append("vision extraction failed; Tesseract reading kept")
-    if result.status == "extracted" and "table-like" in result.escalation_reason and not use_vision:
-        result.units = ocr.table_from_rows(upright, page) or result.units
     return result
 
 

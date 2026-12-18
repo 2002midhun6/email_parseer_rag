@@ -3,6 +3,7 @@ import logging
 from django.conf import settings
 from functools import wraps
 
+from django.db.models import Count
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -29,9 +30,13 @@ def extra_page(view):
 
 @require_GET
 def email_upload(request):
+    recent = (EmailRecord.objects.filter(processing_status=EmailRecord.Status.COMPLETED)
+              .annotate(attachment_count=Count("attachments")).order_by("-created_at")[:8])
     return render(request, "core/email_upload.html", {
         "form": EmlUploadForm(),
         "max_bytes": settings.MAX_EML_UPLOAD_BYTES,
+        "max_mb": settings.MAX_EML_UPLOAD_BYTES // (1024 * 1024),
+        "recent": recent,
     })
 
 

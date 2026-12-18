@@ -1,22 +1,68 @@
 {% extends "core/base.html" %}
 {% load static %}
+{% block title %}Upload email · Email Intelligence System{% endblock %}
 {% block content %}
-<h2>Email Intelligence System</h2>
-<p class="muted">Upload an .eml file for secure parsing and attachment scanning.</p>
+<link rel="stylesheet" href="{% static 'core/css/upload.css' %}">
+<div class="upload-page">
 
-<form id="upload-form" data-url="{% url 'core:email_upload_api' %}"
-      data-max-bytes="{{ max_bytes|default:104857600 }}">
-  {% csrf_token %}
-  <div id="dropzone" class="dropzone" tabindex="0">
-    <p>Drag &amp; drop your .eml file here</p>
-    <p class="muted">or</p>
-    <button type="button" id="browse" class="btn">Browse files</button>
-    <input type="file" id="file-input" name="eml_file" accept=".eml" hidden>
-    <p id="file-name" class="muted"></p>
-  </div>
-  <div class="progress" hidden><div id="bar"></div></div>
-  <p id="status" role="status"></p>
-  <button type="submit" id="submit" class="btn primary" disabled>Upload</button>
-</form>
+  <header class="upload-header">
+    <h2>Upload an email</h2>
+    <p class="muted">Add an <span class="mono">.eml</span> file. Its attachments are checked and virus-scanned
+      before anything is read, then you can ask questions about the email and its documents.</p>
+  </header>
+
+  <form id="upload-form" class="card upload-card" data-url="{% url 'core:email_upload_api' %}"
+        data-max-bytes="{{ max_bytes|default:104857600 }}" novalidate>
+    {% csrf_token %}
+    <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-describedby="drop-hint"
+         aria-label="Choose an .eml file to upload">
+      <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      <p class="drop-title">Drag &amp; drop your <span class="mono">.eml</span> file here</p>
+      <p class="muted">or <span class="drop-link">browse your files</span></p>
+      <p id="drop-hint" class="muted small">One file · .eml only · up to {{ max_mb|default:100 }} MB</p>
+      <input type="file" id="file-input" name="eml_file" accept=".eml,message/rfc822" hidden>
+    </div>
+
+    <div id="file-card" class="file-card" hidden>
+      <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 6l8 7 8-7"/></svg>
+      <div class="file-info">
+        <div id="file-name" class="file-name"></div>
+        <div id="file-size" class="muted small"></div>
+      </div>
+      <button type="button" id="file-remove" class="btn small-btn">Change file</button>
+    </div>
+
+    <ol id="steps" class="steps" hidden>
+      <li data-step="upload"><span class="dot"></span><span>Uploading</span><span id="upload-pct" class="muted small"></span></li>
+      <li data-step="scan"><span class="dot"></span><span>Checking and virus-scanning attachments</span></li>
+      <li data-step="done"><span class="dot"></span><span>Ready</span></li>
+    </ol>
+    <div class="progress" hidden><div id="bar"></div></div>
+
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <div class="upload-actions">
+      <button type="submit" id="submit" class="btn primary" disabled>Upload and scan</button>
+    </div>
+  </form>
+
+  <section id="result" class="card result-card" hidden aria-live="polite"></section>
+
+  {% if recent %}
+  <section class="card recent">
+    <h3>Recent emails</h3>
+    <ul class="recent-list">
+      {% for e in recent %}
+      <li>
+        <a href="{% url 'core:ask_page' e.id %}">
+          <span class="recent-subject">{{ e.subject|default:"(no subject)" }}</span>
+          <span class="muted small">{{ e.sender|default:"unknown sender" }} · {{ e.attachment_count }} attachment{{ e.attachment_count|pluralize }} · uploaded {{ e.created_at|timesince }} ago</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'core/js/upload.js' %}"></script>{% endblock %}

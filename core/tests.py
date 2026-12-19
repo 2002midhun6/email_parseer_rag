@@ -1080,3 +1080,80 @@ class PublicPagesTests(TestCase):
         import inspect
         from core import views
         self.assertIn('reverse("core:ask_page"', inspect.getsource(views.email_upload_api))
+
+
+# ---------------------------------------------------------------- uploads: email, documents or both
+
+from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+
+UPLOAD_EML = (b"From: Lead <lead@example.invalid>\r\nTo: Team <team@example.invalid>\r\n"
+              b"Subject: Review\r\nDate: Thu, 03 Dec 2026 11:30:00 +0530\r\nMIME-Version: 1.0\r\n"
+              b"Content-Type: text/plain\r\n\r\nPlease review the attached report.\r\n")
+
+
+def _clean_scan(path):
+    return {"scanner": "clamav", "version": "test", "scanned_at": dj_tz.now(), "exit_code": 0,
+            "status": "clean", "output": "OK"}
+
+
+class UploadTests(TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        ctx = override_settings(PRIVATE_STORAGE_ROOT=Path(self.tmp))
+        ctx.enable()
+        self.addCleanup(ctx.disable)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        patcher = mock.patch("core.services.email_processor.scan_file", side_effect=_clean_scan)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _post(self, **files):
+        return self.client.post("/api/upload/", files)
+
+    def test_documents_alone_are_scanned_and_approved(self):
+        pdf = SimpleUploadedFile("report.pdf", _make_pdf(2), content_type="application/pdf")
+        csv = SimpleUploadedFile("figures.csv", b"Item,2025\nA,1\n", content_type="text/csv")
+        r = self._post(documents=[pdf, csv])
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertEqual(body["source"], "documents")
+        self.assertEqual([a["status"] for a in body["attachments"]], ["approved", "approved"])
+        record = EmailRecord.objects.get(pk=body["id"])
+        self.assertEqual(record.thread_messages.count(), 0)
+        self.assertIn("report.pdf", record.subject)
+        att = record.attachments.get(original_filename="report.pdf")
+        self.assertEqual(att.detected_mime, "application/pdf")
+        self.assertTrue(Path(att.approved_path).exists())
+        self.assertTrue(Path(record.uploaded_documents[0]["path"]).exists())    # original kept
+
+    def test_documents_with_an_email_become_its_attachments(self):
+        eml = SimpleUploadedFile("review.eml", UPLOAD_EML, content_type="message/rfc822")
+        pdf = SimpleUploadedFile("report.pdf", _make_pdf(1), content_type="application/pdf")
+        r = self._post(eml_file=eml, documents=[pdf])
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertEqual(body["source"], "email")
+        self.assertEqual(body["subject"], "Review")
+        self.assertEqual(len(body["attachments"]), 1)
+        self.assertTrue(body["attachments"][0]["uploaded_directly"])
+        self.assertEqual(EmailRecord.objects.get(pk=body["id"]).thread_messages.count(), 1)
+
+    def test_reprocessing_keeps_directly_uploaded_documents(self):
+        from core.services.email_processor import reprocess_email
+        pdf = SimpleUploadedFile("report.pdf", _make_pdf(1), content_type="application/pdf")
+        record = EmailRecord.objects.get(pk=self._post(documents=[pdf]).json()["id"])
+        reprocess_email(record)
+        self.assertEqual(list(record.attachments.values_list("processing_status", flat=True)), ["approved"])
+
+    def test_disguised_document_is_blocked_not_read(self):
+        fake = SimpleUploadedFile("report.pdf", b"MZ\x90\x00 not a pdf", content_type="application/pdf")
+        body = self._post(documents=[fake]).json()
+        self.assertEqual(body["attachments"][0]["status"], "blocked")
+
+    def test_bad_uploads_are_refused_with_a_reason(self):
+        self.assertIn("Choose an .eml email", json.dumps(self._post().json()))
+        legacy = SimpleUploadedFile("old.doc", b"\xd0\xcf\x11\xe0", content_type="application/msword")
+        self.assertIn("legacy Office", json.dumps(self._post(documents=[legacy]).json()))
+        exe = SimpleUploadedFile("tool.exe", b"MZ", content_type="application/octet-stream")
+        self.assertIn("not a supported document", json.dumps(self._post(documents=[exe]).json()))
+        self.assertEqual(EmailRecord.objects.count(), 0)

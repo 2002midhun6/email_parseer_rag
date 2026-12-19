@@ -35,6 +35,26 @@ def save_original_eml(uploaded_file):
     return {"id": email_id, "path": str(dest), "sha256": sha.hexdigest(), "size": size}
 
 
+def save_original_document(uploaded_file):
+    """Store a directly uploaded document as received, under a UUID name (never the client
+    filename). This copy is the preserved original; scanning works on a quarantine copy."""
+    doc_id = uuid.uuid4()
+    dest = _dir("originals", "documents") / f"{doc_id}.bin"
+    sha = hashlib.sha256()
+    size = 0
+    try:
+        with open(dest, "xb") as fh:
+            for chunk in uploaded_file.chunks():
+                sha.update(chunk)
+                fh.write(chunk)
+                size += len(chunk)
+        os.chmod(dest, 0o600)
+    except OSError as exc:
+        dest.unlink(missing_ok=True)
+        raise StorageError(f"Could not store document: {exc}") from exc
+    return {"path": str(dest), "sha256": sha.hexdigest(), "size": size}
+
+
 def save_quarantine_attachment(data: bytes):
     """Write bytes to quarantine under a UUID name. Never overwrites."""
     att_id = uuid.uuid4()

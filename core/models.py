@@ -4,14 +4,24 @@ from pgvector.django import VectorField
 
 
 class EmailRecord(models.Model):
+    """One upload: an .eml email (with any documents uploaded alongside it), or documents
+    uploaded on their own (source=documents: no email, no thread)."""
     class Status(models.TextChoices):
         PROCESSING = "processing", "Processing"
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
 
+    class Source(models.TextChoices):
+        EMAIL = "email", "Email"
+        DOCUMENTS = "documents", "Documents only"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.CharField(max_length=20, choices=Source.choices, default=Source.EMAIL)
     original_filename = models.CharField(max_length=255)
-    original_path = models.CharField(max_length=500)
+    original_path = models.CharField(max_length=500, blank=True)
+    # Originals of documents uploaded directly (not inside the .eml):
+    # [{"filename", "path", "sha256", "size"}], kept so the upload can be reprocessed.
+    uploaded_documents = models.JSONField(default=list, blank=True)
     sha256 = models.CharField(max_length=64, db_index=True)
     message_id = models.CharField(max_length=998, blank=True)
     subject = models.TextField(blank=True)

@@ -20,7 +20,16 @@
 .upload-page .drop-title { font-weight: 600; font-size: 1.05rem; }
 .upload-page .drop-link { color: var(--brand); text-decoration: underline; }
 
-/* ---- chosen file ---- */
+/* ---- chosen files ---- */
+.upload-page .file-list { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .5rem; }
+.upload-page .file-list[hidden], .upload-page .add-more[hidden] { display: none; }
+.upload-page .file-list .file-card { margin-top: 0; }
+.upload-page .file-kind { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  padding: .1rem .45rem; border-radius: 999px; background: #eef1f7; color: #3b4560; margin-right: .4rem; }
+.upload-page .file-kind.email { background: #e6edff; color: var(--brand); }
+.upload-page .add-more { margin-top: .6rem; }
+.upload-page .dropzone.compact { padding: 1rem; }
+.upload-page .dropzone.compact .drop-icon, .upload-page .dropzone.compact #drop-hint { display: none; }
 .upload-page .file-card {
   display: flex; align-items: center; gap: .9rem; padding: .8rem 1rem; margin-top: 1rem;
   border: 1px solid #dbe2ee; border-radius: 10px; background: #f8faff;

@@ -134,7 +134,10 @@ def run_extraction(att, engine=None, pages=None, progress=None):
             section = section[:level - 1] + [u.clean]
         paths.append(list(section))
     email = att.email
-    source_label = f"{att.original_filename} (attachment to email '{email.subject[:120]}')"
+    if email.source == email.Source.DOCUMENTS:
+        source_label = f"{att.original_filename} (uploaded document)"
+    else:
+        source_label = f"{att.original_filename} (attachment to email '{email.subject[:120]}')"
     drafts, coverage = chunker.build_chunks(all_units, source_label)
 
     # ---- store, then read back ----

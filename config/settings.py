@@ -74,6 +74,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # --- Email Intelligence: private storage & limits ---
 MAX_ATTACHMENT_COUNT = 50
 MAX_ATTACHMENT_BYTES = 75 * 1024 * 1024
+MAX_UPLOAD_DOCUMENTS = int(os.environ.get("MAX_UPLOAD_DOCUMENTS", 10))   # documents uploaded directly, per upload
 PRIVATE_STORAGE_ROOT = BASE_DIR / os.environ.get("PRIVATE_STORAGE_DIR", "private_storage")  # never under STATIC/MEDIA
 MAX_EML_UPLOAD_BYTES = int(os.environ.get("MAX_EML_UPLOAD_BYTES", 100 * 1024 * 1024))  # 100 MB
 DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_EML_UPLOAD_BYTES + 1024 * 1024

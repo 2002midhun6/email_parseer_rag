@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 from datetime import timezone as dt_timezone
@@ -12,8 +13,8 @@ from .antivirus_scanner import scan_file
 from .attachment_extractor import extract_attachments
 from .email_parser import EmailParseError, extract_metadata, load_message
 from .file_validator import validate_file
-from .integrity_checker import verify_file
-from .secure_storage import StorageError, approve_attachment
+from .integrity_checker import sha256_file, verify_file
+from .secure_storage import StorageError, approve_attachment, save_quarantine_attachment
 from .thread_parser import split_thread
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,54 @@ def process_attachments(attachments):
             continue
         att.update(status="approved", approved=True, scan_detail="Clean scan, integrity verified")
     return attachments
+
+
+def uploaded_document_entries(docs, start_index=0, seen_hashes=None):
+    """Attachment entries (same shape as extract_attachments) for documents uploaded directly.
+    Each original is re-hashed, then copied to quarantine, so it goes through exactly the same
+    validate -> scan -> verify -> approve steps as an email attachment."""
+    seen_hashes = dict(seen_hashes or {})
+    entries = []
+    for n, doc in enumerate(docs, start=1):
+        index = start_index + n
+        entry = {
+            "index": index, "original_filename": doc["filename"], "declared_mime": "",
+            "disposition": "uploaded", "is_inline": False, "size": doc.get("size", 0),
+            "sha256": doc.get("sha256", ""), "stored_name": "", "quarantine_path": "",
+            "status": "quarantined", "note": "", "duplicate_of": None,
+        }
+        entries.append(entry)
+        if doc.get("size", 0) > settings.MAX_ATTACHMENT_BYTES:
+            entry.update(status="rejected", note="Document exceeds size limit")
+            continue
+        try:
+            if sha256_file(doc["path"]) != doc["sha256"]:
+                entry.update(status="rejected", note="Stored original no longer matches its upload hash")
+                continue
+            with open(doc["path"], "rb") as fh:
+                saved = save_quarantine_attachment(fh.read())
+        except (OSError, StorageError) as exc:
+            entry.update(status="error", note=f"Could not read stored document: {exc}")
+            continue
+        if doc["sha256"] in seen_hashes:
+            entry["duplicate_of"] = seen_hashes[doc["sha256"]]
+        else:
+            seen_hashes[doc["sha256"]] = index
+        entry.update(stored_name=saved["stored_name"], quarantine_path=saved["path"], id=str(saved["id"]))
+    return entries
+
+
+def _all_attachments(record, msg):
+    from_email = extract_attachments(msg) if msg is not None else []
+    seen = {a["sha256"]: a["index"] for a in from_email if a.get("sha256")}
+    extra = uploaded_document_entries(record.uploaded_documents, len(from_email), seen)
+    return process_attachments(from_email + extra)
+
+
+def _documents_subject(record):
+    names = [d["filename"] for d in record.uploaded_documents]
+    shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return f"Uploaded document{'s' if len(names) != 1 else ''}: {shown}"
 
 
 # ---------- persistence ----------
@@ -127,11 +176,13 @@ def _fail(record, message):
 
 def _run_pipeline(record):
     try:
+        if record.source == EmailRecord.Source.DOCUMENTS:
+            return _run_documents_pipeline(record)
         if not os.path.exists(record.original_path):
             raise EmailParseError("Original EML file is missing")
         msg = load_message(record.original_path)
         meta = extract_metadata(msg)
-        attachments = process_attachments(extract_attachments(msg))
+        attachments = _all_attachments(record, msg)
         with transaction.atomic():
             record.message_id = _clean(meta["message_id"], 998)
             record.subject = _clean(meta["subject"])
@@ -158,13 +209,48 @@ def _run_pipeline(record):
     return record
 
 
-def process_email_upload(stored, original_filename):
-    """Create the record first (status=processing) so a crash is recoverable."""
+def _run_documents_pipeline(record):
+    """Documents uploaded without an email: no headers, no thread, only the documents."""
+    attachments = _all_attachments(record, None)
+    with transaction.atomic():
+        record.subject = _clean(_documents_subject(record))
+        record.processing_status = EmailRecord.Status.COMPLETED
+        record.error_message = ""
+        record.save()
+        record.thread_messages.all().delete()
+        for a in attachments:
+            _persist_attachment(record, a)
+    return record
+
+
+def _document_list(documents):
+    return [{"filename": _clean(os.path.basename(d["filename"] or ""), 255) or f"document_{i}",
+             "path": d["path"], "sha256": d["sha256"], "size": d["size"]}
+            for i, d in enumerate(documents or [], start=1)]
+
+
+def process_email_upload(stored, original_filename, documents=None):
+    """Create the record first (status=processing) so a crash is recoverable. documents: stored
+    originals of files uploaded alongside the email; they become extra attachments."""
     record = EmailRecord.objects.create(
         id=stored["id"],
         original_filename=_clean(os.path.basename(original_filename or ""), 255),
         original_path=stored["path"],
         sha256=stored["sha256"],
+        uploaded_documents=_document_list(documents),
+    )
+    return _run_pipeline(record)
+
+
+def process_document_upload(documents):
+    """Documents uploaded on their own. The record's sha256 identifies the set of files."""
+    docs = _document_list(documents)
+    combined = hashlib.sha256("".join(sorted(d["sha256"] for d in docs)).encode()).hexdigest()
+    record = EmailRecord.objects.create(
+        source=EmailRecord.Source.DOCUMENTS,
+        original_filename=docs[0]["filename"] if len(docs) == 1 else f"{len(docs)} documents",
+        sha256=combined,
+        uploaded_documents=docs,
     )
     return _run_pipeline(record)
 

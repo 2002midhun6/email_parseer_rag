@@ -35,9 +35,9 @@ verification and readback.
 
 | Stage | What it does | Main code |
 |---|---|---|
-| Upload & storage | Validates the EML, stores the original byte-for-byte under a UUID with its SHA-256 | `core/forms.py`, `core/services/secure_storage.py` |
+| Upload & storage | Accepts an `.eml`, documents on their own (PDF, DOCX, XLSX, PPTX, images, TXT, CSV), or both (documents are then added to the email as attachments); stores every original byte-for-byte under a UUID with its SHA-256 | `core/forms.py`, `core/services/secure_storage.py` |
 | Parsing | Headers, bodies, defects; splits the quoted thread into messages in date order | `core/services/email_parser.py`, `thread_parser.py` |
-| Security | Every attachment: quarantine → magic bytes → ClamAV (fail closed) → hash check → approved | `core/services/email_processor.py`, `antivirus_scanner.py` |
+| Security | Every attachment and directly uploaded document: quarantine → magic bytes → ClamAV (fail closed) → hash check → approved | `core/services/email_processor.py`, `antivirus_scanner.py` |
 | Page accounting | Counts pages with two libraries (must agree) and renders each page to PNG | `core/services/page_accounting.py` |
 | Extraction | Native text or Tesseract OCR, rotation detection, paragraphs/headings; tables rebuilt from word layout (values aligned to their column headers, empty cells kept); printed page numbers read from the margins | `core/extraction/ocr.py`, `layout.py`, `sources.py` |
 | Cleaning | Unicode/ligatures, de-hyphenation, number parsing (`(1,234)` = negative), header/footer removal | `core/extraction/cleaner.py` |

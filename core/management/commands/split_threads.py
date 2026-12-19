@@ -13,7 +13,8 @@ class Command(BaseCommand):
         parser.add_argument("--email", help="EmailRecord id (default: every completed email)")
 
     def handle(self, *args, **opts):
-        records = EmailRecord.objects.filter(processing_status=EmailRecord.Status.COMPLETED)
+        records = EmailRecord.objects.filter(processing_status=EmailRecord.Status.COMPLETED,
+                                             source=EmailRecord.Source.EMAIL)     # documents have no thread
         if opts["email"]:
             records = records.filter(id=opts["email"])
         for record in records:

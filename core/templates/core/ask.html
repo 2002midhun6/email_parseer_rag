@@ -8,7 +8,7 @@
   <header class="ask-header">
     <h2>{% if email.source == "documents" %}Ask about these documents{% else %}Ask about this email{% endif %}</h2>
     <p class="ask-subject">{{ email.subject|default:"(no subject)" }}</p>
-    <a class="ask-back" href="{% url 'core:email_upload' %}">&larr; Upload another email or document</a>
+    <a class="ask-back" href="{% url 'core:email_upload' %}">&larr; Upload more documents</a>
   </header>
 
   <div id="index-status" class="index-status {{ index.state }}" data-url="{% url 'core:index_status_api' email.id %}"

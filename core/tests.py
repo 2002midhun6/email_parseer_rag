@@ -1116,7 +1116,6 @@ class UploadTests(TestCase):
         r = self._post(documents=[pdf, csv])
         self.assertEqual(r.status_code, 200, r.content)
         body = r.json()
-        self.assertEqual(body["source"], "documents")
         self.assertEqual([a["status"] for a in body["attachments"]], ["approved", "approved"])
         record = EmailRecord.objects.get(pk=body["id"])
         self.assertEqual(record.thread_messages.count(), 0)
@@ -1126,17 +1125,14 @@ class UploadTests(TestCase):
         self.assertTrue(Path(att.approved_path).exists())
         self.assertTrue(Path(record.uploaded_documents[0]["path"]).exists())    # original kept
 
-    def test_documents_with_an_email_become_its_attachments(self):
+    def test_email_files_are_not_accepted(self):
         eml = SimpleUploadedFile("review.eml", UPLOAD_EML, content_type="message/rfc822")
-        pdf = SimpleUploadedFile("report.pdf", _make_pdf(1), content_type="application/pdf")
-        r = self._post(eml_file=eml, documents=[pdf])
-        self.assertEqual(r.status_code, 200, r.content)
-        body = r.json()
-        self.assertEqual(body["source"], "email")
-        self.assertEqual(body["subject"], "Review")
-        self.assertEqual(len(body["attachments"]), 1)
-        self.assertTrue(body["attachments"][0]["uploaded_directly"])
-        self.assertEqual(EmailRecord.objects.get(pk=body["id"]).thread_messages.count(), 1)
+        r = self._post(documents=[eml])
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("is an email file", json.dumps(r.json()))
+        r = self._post(eml_file=SimpleUploadedFile("review.eml", UPLOAD_EML))    # old field is ignored
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(EmailRecord.objects.count(), 0)
 
     def test_reprocessing_keeps_directly_uploaded_documents(self):
         from core.services.email_processor import reprocess_email
@@ -1151,7 +1147,7 @@ class UploadTests(TestCase):
         self.assertEqual(body["attachments"][0]["status"], "blocked")
 
     def test_bad_uploads_are_refused_with_a_reason(self):
-        self.assertIn("Choose an .eml email", json.dumps(self._post().json()))
+        self.assertIn("Choose one or more documents", json.dumps(self._post().json()))
         legacy = SimpleUploadedFile("old.doc", b"\xd0\xcf\x11\xe0", content_type="application/msword")
         self.assertIn("legacy Office", json.dumps(self._post(documents=[legacy]).json()))
         exe = SimpleUploadedFile("tool.exe", b"MZ", content_type="application/octet-stream")

@@ -9,11 +9,11 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from .forms import EmlUploadForm
+from .forms import DocumentUploadForm
 from .models import EmailRecord
-from .services.email_processor import process_document_upload, process_email_upload
+from .services.email_processor import process_document_upload
 from .services.html_sanitizer import build_srcdoc
-from .services.secure_storage import StorageError, save_original_document, save_original_eml
+from .services.secure_storage import StorageError, save_original_document
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +30,11 @@ def extra_page(view):
 
 @require_GET
 def email_upload(request):
-    recent = (EmailRecord.objects.filter(processing_status=EmailRecord.Status.COMPLETED)
+    recent = (EmailRecord.objects.filter(processing_status=EmailRecord.Status.COMPLETED,
+                                         source=EmailRecord.Source.DOCUMENTS)
               .annotate(attachment_count=Count("attachments")).order_by("-created_at")[:8])
     return render(request, "core/email_upload.html", {
-        "form": EmlUploadForm(),
-        "max_bytes": settings.MAX_EML_UPLOAD_BYTES,
-        "max_mb": settings.MAX_EML_UPLOAD_BYTES // (1024 * 1024),
+        "form": DocumentUploadForm(),
         "max_doc_bytes": settings.MAX_ATTACHMENT_BYTES,
         "max_doc_mb": settings.MAX_ATTACHMENT_BYTES // (1024 * 1024),
         "max_docs": settings.MAX_UPLOAD_DOCUMENTS,
@@ -49,42 +48,30 @@ def _upload_error(message, status):
 
 @require_POST
 def email_upload_api(request):
-    """POST eml_file (optional) and documents (optional, repeated); at least one file."""
-    form = EmlUploadForm(request.POST, request.FILES)
+    """POST documents (repeated field): one or more documents."""
+    form = DocumentUploadForm(request.POST, request.FILES)
     if not form.is_valid():
         return JsonResponse({"ok": False, "errors": form.errors.get_json_data()}, status=400)
-
-    eml = form.cleaned_data.get("eml_file")
-    uploaded = form.cleaned_data.get("documents") or []
     try:
-        stored_eml = save_original_eml(eml) if eml else None
-        documents = [{**save_original_document(d), "filename": d.name} for d in uploaded]
+        documents = [{**save_original_document(d), "filename": d.name} for d in form.cleaned_data["documents"]]
     except StorageError:
         logger.exception("Upload storage failed")
         return _upload_error("Storage error.", 500)
 
-    if stored_eml:
-        record = process_email_upload(stored_eml, eml.name, documents)
-    else:
-        record = process_document_upload(documents)
+    record = process_document_upload(documents)
     if record.processing_status != EmailRecord.Status.COMPLETED:
-        return _upload_error(f"Files stored, but processing failed: {record.error_message}", 422)
+        return _upload_error(f"Documents stored, but processing failed: {record.error_message}", 422)
 
     attachments = list(record.attachments.all())
-    direct = {d["sha256"] for d in record.uploaded_documents}
     return JsonResponse({
         "ok": True,
         "id": str(record.id),
-        "source": record.source,
         "sha256": record.sha256,
-        "subject": record.subject,
-        "sender": record.sender,
-        "malformed": record.is_malformed,
+        "title": record.subject,
         "attachment_count": len(attachments),
         "attachments": [{
             "original_filename": a.original_filename, "status": a.processing_status,
             "scan_status": a.malware_scan_status, "scan_detail": a.status_detail,
-            "uploaded_directly": a.sha256 in direct,
         } for a in attachments],
         "redirect_url": reverse("core:ask_page", args=[record.id]),
         "status": record.processing_status,
